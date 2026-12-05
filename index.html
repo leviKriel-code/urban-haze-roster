@@ -275,6 +275,7 @@ function mockBackend(seed){
  const admin=t=>{const s=S.sessions.find(x=>x.token===t),p=s&&S.people.find(x=>x.id===s.person_id);if(!p||!["admin","manager"].includes(p.role)||p.status!=="active")fail("Only John or a manager can do that.");return p.id};
  const priv=t=>{const s=S.sessions.find(x=>x.token===t),p=s&&S.people.find(x=>x.id===s.person_id);if(!p||!["admin","manager"].includes(p.role)||p.status!=="active")fail("Only John or a manager can see that.");return p.id};
  const pname=id=>(S.people.find(p=>p.id===id)||{}).name;
+ const detCan=(t,pid)=>{const s=S.sessions.find(x=>x.token===t),p=s&&S.people.find(x=>x.id===s.person_id);if(!p||p.status!=="active")fail("Please sign in again.");const tg=S.people.find(x=>x.id===pid)||{};if(p.id===pid||p.role==="admin"||(p.role==="manager"&&tg.role!=="admin"))return p.id;fail("You can’t see these details.")};
  const log=(by_id,text)=>S.log.push({id:S.seq++,at:nowI(),by_id,text});
  const R={
   claimed_people:()=>S.accounts.map(a=>a.person_id),
@@ -295,6 +296,10 @@ function mockBackend(seed){
   sign_out({p_token}){S.sessions=S.sessions.filter(x=>x.token!==p_token);save();return null},
   change_password({p_token,p_old,p_new}){const s=S.sessions.find(x=>x.token===p_token);if(!s)fail("Please sign in again.");const a=S.accounts.find(x=>x.person_id===s.person_id);
    if(a.pw!==hash(p_old||""))fail("Your current password is wrong.");if(String(p_new||"").length<6)fail("Password needs at least 6 characters.");a.pw=hash(p_new);S.sessions=S.sessions.filter(x=>x.person_id!==s.person_id||x.token===p_token);save();return null},
+  get_details({p_token,p_person}){const me=detCan(p_token,p_person);const r=(S.details||{})[p_person]||{};return{data:r.data||{},updated_at:r.updated_at||null,updated_by:r.updated_by?pname(r.updated_by):null}},
+  save_details({p_token,p_person,p_data}){const me=detCan(p_token,p_person);S.details=S.details||{};const d={};DET_KEYS.forEach(k=>{const v=String((p_data||{})[k]||"").trim();if(v)d[k]=v.slice(0,300)});S.details[p_person]={data:d,updated_at:nowI(),updated_by:me};log(me,me===p_person?pname(me)+" updated their payroll details":pname(me)+" updated "+pname(p_person)+"’s payroll details");changed("log");return null},
+  list_details({p_token}){priv(p_token);return S.people.map(p=>{const d=((S.details||{})[p.id]||{}).data||{};return{person_id:p.id,filled:DET_REQ.filter(k=>d[k]).length,need:DET_REQ.length,updated_at:((S.details||{})[p.id]||{}).updated_at||null}})},
+  my_details_status({p_token}){const s=S.sessions.find(x=>x.token===p_token);if(!s)fail("Please sign in again.");const d=((S.details||{})[s.person_id]||{}).data||{};return{filled:DET_REQ.filter(k=>d[k]).length,need:DET_REQ.length}},
   list_accounts({p_token}){priv(p_token);return S.accounts.map(a=>({person_id:a.person_id,email:a.email,reset:a.reset,created_at:a.created_at}))},
   admin_reset({p_token,p_person}){const me=admin(p_token);if(p_person===me)fail("Use Change password for your own account.");if((S.people.find(x=>x.id===p_person)||{}).role==="admin"&&(S.people.find(x=>x.id===me)||{}).role!=="admin")fail("Only John can change John’s login.");const a=S.accounts.find(x=>x.person_id===p_person);if(!a)fail("They haven’t signed up yet.");
    a.reset=true;S.sessions=S.sessions.filter(x=>x.person_id!==p_person);log(me,"Reset the password for "+pname(p_person));changed("log");return null},
@@ -374,14 +379,15 @@ function drawAuth(msg){const L=$("lc"),T=`<div class="seg"><button class="${auth
 const authErr=m=>{const e=$("err");if(e)e.textContent=m};
 async function startSession(res){token=res.token;try{localStorage.setItem(TK(),token)}catch(e){}await enter(res.person_id)}
 async function enter(pid){await loadAll(pid);me=SM[pid];if(!me||me.status!=="active"){await signOut();return}
- $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast();pushSync();if(!DEMO&&!updSeen())setTimeout(()=>{if(me&&$("ov").style.display!=="flex")showUpdate()},700)}
+ $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast();pushSync();loadMyDet();if(!DEMO&&!updSeen())setTimeout(()=>{if(me&&$("ov").style.display!=="flex")showUpdate()},700)}
 async function signOut(){try{const ep=await pushEndpoint();if(ep&&token)await api.dropPush(ep)}catch(e){}try{if(token)await api.rpc("sign_out",{p_token:token})}catch(e){}token=null;me=null;accounts=null;editMode=false;openPerson=null;try{localStorage.removeItem(TK())}catch(e){}closeOv();authMode="in";showAuth("in")}
 
 /* ===== DATA ===== */
 async function loadAll(pid){const d=await api.loadAll(pid||(me&&me.id));
  people=d.people;buildP();days={};d.days.forEach(r=>{days[r.day]={u:r.u||[],c:r.c||[],ou:r.ou||[],oc:r.oc||[],xu:!!r.xu,xc:!!r.xc}});
  months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes}
-async function loadAccounts(){if(!isPriv())return;try{accounts=await api.rpc("list_accounts",{p_token:token});if(tab==="staff")render()}catch(e){accounts=null}}
+async function loadAccounts(){if(!isPriv())return;try{accounts=await api.rpc("list_accounts",{p_token:token});if(tab==="staff")render()}catch(e){accounts=null}try{detList={};(await api.rpc("list_details",{p_token:token})).forEach(d=>detList[d.person_id]=d);if(tab==="staff")render()}catch(e){detList=null}}
+async function loadMyDet(){try{myDet=await api.rpc("my_details_status",{p_token:token});render()}catch(e){myDet=null}}
 let rt;function refreshSoon(t){clearTimeout(rt);rt=setTimeout(async()=>{if(!me)return;try{TODAY=iso(new Date());await loadAll();const f=SM[me.id];if(!f||f.status!=="active"){await signOut();return}me=f;if(typing()){laterRender=true;return}if(!$("ov").style.display||$("ov").style.display==="none")render();else softRender();if(t==="all"||t==="accounts")loadAccounts()}catch(e){}},350)}
 let laterRender=false;const typing=()=>{const a=document.activeElement;return a&&$("view").contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)};
 document.addEventListener("focusout",()=>setTimeout(()=>{if(laterRender&&!typing()){laterRender=false;render()}},80));
@@ -396,7 +402,7 @@ function sbxBar(){let b=$("sbx");if(!DEMO){if(b)b.remove();return}
  b.innerHTML=`<div><b>SANDBOX</b> · not the real roster · ${when}</div><div class="sbr"><label>View as <select id="sbxwho">${people.filter(p=>p.status==="active").map(p=>`<option value="${esc(p.id)}"${me&&me.id===p.id?" selected":""}>${esc(p.name)}${p.role==="admin"?" (admin)":""}</option>`).join("")}</select></label><a href="#" data-a="demoreset">Fresh copy</a></div>`}
 function render(){if(!me)return;sbxBar();
  const un=notes.filter(n=>!n.read).length;
- $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>${un?`<span class="bdg">${un}</span>`:""}</button><div><b>${esc(me.name)}${me.role==="admin"?'<span class="rb">OWNER</span>':me.role==="manager"?'<span class="rb">MANAGER</span>':""}</b><a href="#" data-a="menu" style="color:var(--gold)">Account</a></div></div>`;
+ $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>${un?`<span class="bdg">${un}</span>`:""}</button><button class="bell" data-a="menu" aria-label="My account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>${myDet&&myDet.filled<myDet.need?`<span class="bdg" style="min-width:10px;height:10px;top:-3px;right:-3px;padding:0" title="Add your details"></span>`:""}</button><div><b>${esc(me.name)}${me.role==="admin"?'<span class="rb">OWNER</span>':me.role==="manager"?'<span class="rb">MANAGER</span>':""}</b></div></div>`;
  const n=pending().filter(canDecide).length;
  const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isOwner()||!newOn()?[]:[["me","Me"]]),...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
  if(!T.some(t=>t[0]===tab))tab="roster";
@@ -588,8 +594,8 @@ function vLog(){const items=[...reqs.map(r=>({t:r.created_at,h:logReq(r)})),...l
 /* ----- staff (John) ----- */
 function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a),A=isAdm();
  const row=s=>{const a=acc[s.id],op=openPerson===s.id&&A&&(s.role!=="admin"||isOwner()),p=P[s.id];
-  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i>${s.role!=="admin"&&s.status==="active"&&newOn()?(()=>{const n0=new Date(),st=shiftStats(s.id,ymk(n0.getFullYear(),n0.getMonth())),un=(s.unavail||[]);return`<div class="em" style="color:var(--mut);font-size:12px">${st.total} shifts this month · ${money(st.total*DAY_RATE)}</div>`})():""}</div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
-  if(op)h+=`<div class="pp"><label class="lb">Name<input class="fld" id="rn_${esc(s.id)}" value="${esc(s.name)}"></label><button class="btn sm" data-a="rename" data-id="${esc(s.id)}">Save name</button>`+
+  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i>${s.role!=="admin"&&s.status==="active"&&newOn()?(()=>{const n0=new Date(),st=shiftStats(s.id,ymk(n0.getFullYear(),n0.getMonth())),un=(s.unavail||[]);return`<div class="em" style="color:var(--mut);font-size:12px">${st.total} shifts this month · ${money(st.total*DAY_RATE)}</div>`})():""}${A&&detList&&s.status==="active"&&(s.role!=="admin"||isOwner())?(()=>{const q=detList[s.id];return`<div style="font-size:12px" class="${q&&q.filled>=q.need?"st-approved":"st-pending"}">${q&&q.filled>=q.need?"✓ Payroll details done":q&&q.filled?`Payroll details: ${q.filled} of ${q.need}`:"Payroll details not filled in"}</div>`})():""}</div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
+  if(op)h+=`<div class="pp">${s.id!==me.id?`<button class="btn sm pri" data-a="det" data-id="${esc(s.id)}" style="margin-bottom:10px">Payroll details</button>`:""}<label class="lb">Name<input class="fld" id="rn_${esc(s.id)}" value="${esc(s.name)}"></label><button class="btn sm" data-a="rename" data-id="${esc(s.id)}">Save name</button>`+
    (s.role==="admin"?`<p class="hint">Change your own password under Account at the top.</p>`:
    (a?`<button class="btn sm" data-a="reset" data-id="${esc(s.id)}"${a.reset?" disabled":""}>${a.reset?"Reset sent":"Reset password"}</button><button class="btn sm" data-a="unlink" data-id="${esc(s.id)}">Remove login</button>`:"")+
    (s.status==="left"?`<button class="btn sm" data-a="restore" data-id="${esc(s.id)}">Bring back</button>`:`<button class="btn sm" data-a="mgr" data-id="${esc(s.id)}">${s.role==="manager"?"Remove manager":"Make manager"}</button><button class="btn sm" data-a="left" data-id="${esc(s.id)}">Mark as left</button>`)+
@@ -700,14 +706,15 @@ const pushMenu=()=>pushOn()?`<button class="o" data-a="pushtest" style="margin-t
 
 
 /* ----- what's new + setup guide (change UPDATE for the next release) ----- */
-const UPDATE={id:"2026-12-05-notifications",items:[
+const UPDATE={id:"2026-12-05-details",items:[
+ ["👤","Add your details","Tap the person icon at the top → My details. Add your bank, ID, address and tax number so John can pay you. Only you, John and managers can see it."],
  ["📲","Get the app","Install the roster on your home screen. It opens full screen and you stay signed in."],
  ["🔔","Phone notifications","Get a buzz for swap requests, open shifts, approvals, and a 7pm reminder the night before your shift."],
  ["🔒","Safer roster","Only you can make requests on your shifts. Changes go through John or a manager."]]};
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 const updSeen=()=>lsGet("uh_upd")===UPDATE.id;
 const setupDone=()=>pushOn()||(!pushOK()&&!pushNeedsInstall()&&standalone());
-const setupCard=()=>{if(DEMO&&!lsGet("uh_show_setup"))return"";if(setupDone()||lsGet("uh_hide_setup")===UPDATE.id)return"";
+const setupCard=()=>{if(DEMO&&!lsGet("uh_show_setup"))return"";if(setupDone()||lsGet("uh_hide_setup"))return"";
  return`<div class="card" style="border-color:var(--gold3);background:linear-gradient(135deg,rgba(200,165,106,.14),rgba(200,165,106,.04))"><div style="display:flex;gap:10px;align-items:flex-start"><div style="font-size:22px;line-height:1">📲</div><div style="flex:1"><div class="gt" style="margin:0 0 4px">New update</div><b>Install the app and turn on notifications</b><div class="hint" style="margin:3px 0 10px">So you never miss a swap, an open shift or your next shift. Takes 1 minute.</div><button class="btn sm pri" style="width:auto" data-a="upd">Show me how</button></div><button class="btn sm" style="width:auto" data-a="updhide" aria-label="Hide">✕</button></div></div>`};
 function stepBox(n,title,done,body){return`<div class="rs" style="${done?"opacity:.75":""}"><b>${done?"✓":n+"."} ${title}</b>${done?` <span class="hint">done</span>`:`<div style="margin-top:6px">${body}</div>`}</div>`}
 function showUpdate(){lsSet("uh_upd",UPDATE.id);
@@ -722,10 +729,49 @@ function showUpdate(){lsSet("uh_upd",UPDATE.id);
   +`<div class="gt">Set it up</div>`+stepBox(1,"Install the app",inst,installBody)+stepBox(2,"Turn on notifications",on,pushBody)
   +`<p class="hint">You can find this again any time in the menu under <b>What’s new / setup</b>.</p><button class="btn pri" data-fl="close">Got it</button>`;openOv()}
 
+
+/* ----- payroll details (seen by the person, John and managers; John's only by John) ----- */
+const DET_REQ=["legal_name","id_number","dob","phone","address","bank","account_holder","account_number","branch_code","account_type","emergency_name","emergency_phone"];
+const DET_KEYS=[...DET_REQ,"emergency_rel","tax_number","start_date"];
+const BANKS={"ABSA":"632005","African Bank":"430000","Capitec":"470010","Discovery Bank":"679000","FNB":"250655","Investec":"580105","Nedbank":"198765","Standard Bank":"051001","TymeBank":"678910","Other":""};
+const DET_FORM=[["About you",[["legal_name","Full name (as on your ID)","text"],["id_number","SA ID number (or passport number)","text","numeric"],["dob","Date of birth","date"],["phone","Cellphone number","tel"],["address","Home address","area","Street, suburb, city, postal code"]]],
+ ["Bank (where your pay goes)",[["bank","Bank","sel",Object.keys(BANKS)],["account_holder","Account holder name","text"],["account_number","Account number","text","numeric"],["branch_code","Branch code","text","numeric"],["account_type","Account type","sel",["Savings","Cheque / current","Transmission"]]]],
+ ["Tax",[["tax_number","SARS income tax number","text","numeric","Leave blank if you don’t have one yet"]]],
+ ["Emergency contact",[["emergency_name","Name","text"],["emergency_rel","Relationship","text","","e.g. Mom, wife"],["emergency_phone","Phone number","tel"]]],
+ ["Work",[["start_date","First day working at the shops","date"]]]];
+let myDet=null,detList=null,detFor=null;
+const idDob=id=>{if(!/^\d{13}$/.test(id))return"";const yy=+id.slice(0,2),cy=new Date().getFullYear()%100,y=(yy>cy?1900:2000)+yy,m=id.slice(2,4),d=id.slice(4,6);return(+m>=1&&+m<=12&&+d>=1&&+d<=31)?`${y}-${m}-${d}`:""};
+const idOk=id=>{if(!/^\d{13}$/.test(id))return false;let s=0;for(let i=0;i<13;i++){let n=+id[12-i];if(i%2){n*=2;if(n>9)n-=9}s+=n}return s%10===0};
+async function showDetails(pid){detFor=pid;closeOv();$("sh").innerHTML=`<h2>${pid===me.id?"MY DETAILS":esc(nm(pid)).toUpperCase()+"’S DETAILS"}</h2><div class="hint">Loading…</div>`;openOv();
+ let r;try{r=await api.rpc("get_details",{p_token:token,p_person:pid})}catch(e){$("sh").innerHTML=`<h2>DETAILS</h2><p class="hint">${esc(e.message)}</p><button class="o" data-fl="close">Close</button>`;return}
+ const d=r.data||{},f=(k,l,t,x,ph)=>{const v=esc(d[k]||""),need=DET_REQ.includes(k)&&!d[k];const lab=`<span>${l}${DET_REQ.includes(k)?"":` <i class="hint" style="font-style:normal">(optional)</i>`}</span>`;
+  const inp=t==="area"?`<textarea class="fld" id="dt_${k}" rows="3" placeholder="${esc(x||"")}">${v}</textarea>`:t==="sel"?`<select class="fld" id="dt_${k}"><option value="">Choose…</option>${x.map(o=>`<option${d[k]===o?" selected":""}>${esc(o)}</option>`).join("")}</select>`
+   :`<input class="fld" id="dt_${k}" type="${t}" value="${v}"${x?` inputmode="${x}"`:""}${ph?` placeholder="${esc(ph)}"`:""}${t==="tel"?' autocomplete="tel"':""}>`;
+  return`<label class="lb" style="display:block;margin-bottom:12px${need?";border-left:2px solid var(--gold);padding-left:8px":""}">${lab}${inp}</label>`};
+ $("sh").innerHTML=`<h2>${pid===me.id?"MY DETAILS":esc(nm(pid)).toUpperCase()+"’S DETAILS"}</h2><p class="hint">For payroll. Only ${pid===me.id?"you":esc(nm(pid))}, John${(SM[pid]||{}).role==="admin"?"":" and managers"} can see this.${r.updated_at?` Last updated ${tm(r.updated_at)}${r.updated_by?" by "+esc(r.updated_by):""}.`:""}</p>`
+  +DET_FORM.map(([h,fs])=>`<div class="gt">${h}</div>`+fs.map(x=>f(...x)).join("")).join("")
+  +`<div class="ferr" id="deterr"></div><button class="btn pri" data-a="detsave">Save details</button><button class="o" data-fl="close">Close</button>`;
+ const g=k=>$("dt_"+k);
+ g("id_number").addEventListener("input",()=>{const v=g("id_number").value.replace(/\s/g,""),dob=idDob(v);if(dob&&!g("dob").value)g("dob").value=dob});
+ g("bank").addEventListener("change",()=>{const b=BANKS[g("bank").value],cur=g("branch_code").value.trim();if(b&&(!cur||Object.values(BANKS).includes(cur)))g("branch_code").value=b});
+ g("legal_name").addEventListener("change",()=>{if(!g("account_holder").value)g("account_holder").value=g("legal_name").value});}
+async function saveDetails(){const pid=detFor,data={};DET_KEYS.forEach(k=>{const el=$("dt_"+k);if(el)data[k]=el.value.trim()});
+ ["id_number","account_number","branch_code","tax_number"].forEach(k=>data[k]=data[k].replace(/[\s-]/g,""));
+ const err=[];if(/^\d+$/.test(data.id_number)&&!idOk(data.id_number))err.push("That SA ID number doesn’t look right (13 digits). Check it, or leave it if it’s a passport number.");
+ if(data.account_number&&!/^\d{5,16}$/.test(data.account_number))err.push("Account number should be digits only.");
+ if(data.branch_code&&!/^\d{6}$/.test(data.branch_code))err.push("Branch code is 6 digits.");
+ if(data.tax_number&&!/^\d{10}$/.test(data.tax_number))err.push("A SARS tax number is 10 digits.");
+ if(err.length&&$("deterr").dataset.warned!==JSON.stringify(err)){$("deterr").innerHTML=err.map(esc).join("<br>")+"<br>Tap Save again to save anyway.";$("deterr").dataset.warned=JSON.stringify(err);return}
+ await guard(async()=>{await api.rpc("save_details",{p_token:token,p_person:pid,p_data:data});closeOv();toast("Details saved ✓");if(pid===me.id)await loadMyDet();if(isAdm())loadAccounts();render()})}
+
 /* ----- bell + account menu ----- */
 function showBell(){$("sh").innerHTML=`<h2>NOTIFICATIONS</h2>`+(notes.length?notes.slice(0,40).map(n=>`<div class="row" style="${n.read?"opacity:.6":""}">${esc(n.text)}<br><i>${tm(n.at)}</i></div>`).join(""):'<div class="empty">Nothing yet.</div>')+`<button class="o" data-fl="close" style="margin-top:10px">Close</button>`;openOv();
  if(notes.some(n=>!n.read)){api.markRead(me.id).then(()=>{notes.forEach(n=>n.read=true);render()}).catch(()=>{})}}
-function showMenu(){$("sh").innerHTML=`<h2>${esc(me.name).toUpperCase()}</h2><div class="gt">Change password</div><input class="fld" id="cp0" type="password" placeholder="Current password" autocomplete="current-password"><input class="fld" id="cp1" type="password" placeholder="New password (6+ characters)" autocomplete="new-password"><div class="ferr" id="cperr"></div><button class="btn pri" data-a="cpgo">Change password</button><button class="o" data-a="upd" style="margin-top:14px">What’s new / setup</button>${pushMenu()}${standalone()?"":`<button class="o" data-a="install" style="margin-top:14px">Install the app on this phone</button>`}<button class="o" data-a="out" style="margin-top:14px">Sign out</button><button class="o" data-fl="close">Close</button>`;openOv()}
+function showMenu(){const dn=myDet?myDet.need-myDet.filled:0;$("sh").innerHTML=`<h2>${esc(me.name).toUpperCase()}</h2><p class="hint" style="margin-top:-6px">${me.role==="admin"?"Owner":me.role==="manager"?"Manager":"Staff"}</p>`+
+ `<button class="o" data-a="det" data-id="${esc(me.id)}" style="text-align:left;display:flex;align-items:center;gap:10px"><span style="flex:1"><b>My details</b><br><span class="hint" style="margin:0">Bank, tax number, address, ID, emergency contact</span></span>${myDet?(dn?`<span class="st-declined" style="font-size:12px">${dn} to fill</span>`:`<span class="st-approved" style="font-size:12px">✓ Done</span>`):""}</button>`+
+ `<button class="o" data-a="upd" style="margin-top:10px">What’s new / setup</button>${pushMenu()}${standalone()?"":`<button class="o" data-a="install" style="margin-top:14px">Install the app on this phone</button>`}`+
+ `<button class="o" data-a="cpshow" style="margin-top:14px">Change password</button><div id="cpbox" style="display:none"><input class="fld" id="cp0" type="password" placeholder="Current password" autocomplete="current-password"><input class="fld" id="cp1" type="password" placeholder="New password (6+ characters)" autocomplete="new-password"><div class="ferr" id="cperr"></div><button class="btn pri" data-a="cpgo">Change password</button></div>`+
+ `<button class="o" data-a="out" style="margin-top:14px">Sign out</button><button class="o" data-fl="close">Close</button>`;openOv()}
 
 /* ===== EVENTS ===== */
 document.addEventListener("click",async e=>{
@@ -758,7 +804,10 @@ document.addEventListener("click",async e=>{
  if(x==="tab"){tab=a.dataset.k;answering=null;animNext=true;if(tab==="staff")loadAccounts();render();scrollTo(0,0);return}
  if(x==="bell")return showBell();
  if(x==="upd"){closeOv();return showUpdate()}
- if(x==="updhide"){lsSet("uh_hide_setup",UPDATE.id);return render()}
+ if(x==="det")return showDetails(a.dataset.id);
+ if(x==="detsave")return saveDetails();
+ if(x==="cpshow"){$("cpbox").style.display="";a.style.display="none";$("cp0").focus();return}
+ if(x==="updhide"){lsSet("uh_hide_setup","1");return render()}
  if(x==="push")return enablePush();
  if(x==="pushhide"){try{localStorage.setItem("uh_hide_push","1")}catch(e){}return render()}
  if(x==="pushtest")return guard(async()=>{await api.pushTest();closeOv();toast("Test sent — check your phone")});
