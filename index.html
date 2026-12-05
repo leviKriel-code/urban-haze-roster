@@ -187,6 +187,7 @@ body.busy{cursor:progress}body.busy .btn.pri{opacity:.6;pointer-events:none}
    ===================================================================== */
 const SUPABASE_URL = "https://btiyxezbmzszbodivsit.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ0aXl4ZXpibXpzemJvZGl2c2l0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyNzU3NjUsImV4cCI6MjExMTg1MTc2NX0.edTb6wpPjzNDXtBN_jVVDSqXYmJ2X48R_vjb9_fPjoc";
+const PUSH_KEY = "BLVLkRVjCSWxr5kmv9mrRQHQDpMqqKkPTzGu2KVmdZO50WmZMgfNdnbKaGr75qzGVkxoZS4Sbtp-w5InotL-P4A";
 
 /* ===== BASICS ===== */
 const PAL=[["#c8a56a","#1a1300"],["#f3eedd","#1a1a1a"],["#d79a82","#2a120b"],["#b07d3a","#140c02"],["#3a3935","#bdb7a6"],["#9db89a","#0f1a0e"],["#8fb3c9","#0b1620"],["#b58bb0","#1d0f1b"],["#c0714a","#1d0c04"],["#d9c9a0","#1c1608"],["#8a93a6","#0d121b"]];
@@ -247,6 +248,9 @@ function supabaseBackend(tok){
   addLog:(by_id,text)=>call("add_log",{p_text:text}),
   addNotes:rows=>rows.length?call("add_notes",{p_rows:rows}):null,
   markRead:()=>call("mark_read"),
+  savePush:sub=>call("save_push",{p_sub:sub}),
+  dropPush:ep=>call("drop_push",{p_endpoint:ep}),
+  pushTest:()=>call("push_test"),
   upsertPerson:p=>call("upsert_person",{p}),
   subscribe(cb){try{sb.channel("roster").on("postgres_changes",{event:"*",schema:"public",table:"pulse"},()=>cb("all")).subscribe()}catch(e){}}
  }}
@@ -309,6 +313,8 @@ function mockBackend(seed){
   async setReq(id,patch){const r=S.requests.find(x=>x.id===id);if(r){Object.assign(r,cl(patch));changed("requests")}},
   async addLog(by_id,text){log(by_id,text);changed("log")},
   async addNotes(rows){rows.forEach(n=>S.notes.push({id:S.seq++,at:nowI(),read:false,...n}));if(rows.length)changed("notes")},
+  async savePush(){},async dropPush(){},
+  async pushTest(){S.notes.push({id:S.seq++,at:nowI(),read:false,to_id:me.id,text:"Notifications are on ✓ (practice mode doesn’t buzz your phone)"});changed("notes")},
   async markRead(id){S.notes.forEach(n=>{if(n.to_id===id)n.read=true});changed("notes")},
   async upsertPerson(p){const i=S.people.findIndex(x=>x.id===p.id);if(i>=0)S.people[i]={...S.people[i],...p};else S.people.push(p);changed("people")},
   subscribe(cb){subs.push(cb);window.addEventListener("storage",e=>{if(e.key===K){try{S=JSON.parse(e.newValue)}catch(x){}cb("all")}})}
@@ -368,8 +374,8 @@ function drawAuth(msg){const L=$("lc"),T=`<div class="seg"><button class="${auth
 const authErr=m=>{const e=$("err");if(e)e.textContent=m};
 async function startSession(res){token=res.token;try{localStorage.setItem(TK(),token)}catch(e){}await enter(res.person_id)}
 async function enter(pid){await loadAll(pid);me=SM[pid];if(!me||me.status!=="active"){await signOut();return}
- $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast()}
-async function signOut(){try{if(token)await api.rpc("sign_out",{p_token:token})}catch(e){}token=null;me=null;accounts=null;editMode=false;openPerson=null;try{localStorage.removeItem(TK())}catch(e){}closeOv();authMode="in";showAuth("in")}
+ $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast();pushSync()}
+async function signOut(){try{const ep=await pushEndpoint();if(ep&&token)await api.dropPush(ep)}catch(e){}try{if(token)await api.rpc("sign_out",{p_token:token})}catch(e){}token=null;me=null;accounts=null;editMode=false;openPerson=null;try{localStorage.removeItem(TK())}catch(e){}closeOv();authMode="in";showAuth("in")}
 
 /* ===== DATA ===== */
 async function loadAll(pid){const d=await api.loadAll(pid||(me&&me.id));
@@ -438,7 +444,7 @@ function vRoster(){
  const i=l.indexOf(ym),prevOff=!isPriv()&&i<=0,nextOff=!isPriv()&&(i<0||i>=l.length-1);
  const am=isPriv()?allMonths():l.slice();if(!am.includes(ym)&&isPriv()){am.push(ym);am.sort()}
  const chips=am.map(s=>{const o=fromYm(s);return `<button data-a="gm" data-ym="${s}" class="${s===ym?"on":""}${months[s]?"":" dr"}">${M[o.m]}<small>${months[s]?o.y:"draft"}</small></button>`}).join("");
- let h=nextCard()+((()=>{try{return localStorage.getItem("uh_hide_install")}catch(e){return null}})()?"":installCard())+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
+ let h=nextCard()+((()=>{try{return localStorage.getItem("uh_hide_install")}catch(e){return null}})()?"":installCard())+pushCard()+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
  const mw=pending().filter(r=>!isShiftReq(r)).length;if(isMgr()&&mw)h+=`<div class="card" data-a="tab" data-k="req" style="cursor:pointer"><b>${mw} roster change${mw===1?"":"s"}</b> from you waiting for John ›</div>`;
  h+=`<div class="tb"><button class="btn sm" data-a="today">Today</button><button class="btn sm" data-a="print">Print</button>`+(isPriv()?`<button class="btn sm${editMode?" pri":""}" style="${editMode?"width:auto":""}" data-a="edit">${editMode?"✓ Done editing":"✎ Edit month"}</button><button class="btn sm" data-a="newm">＋ New month</button>`+(editMode?(isPub?`<button class="btn sm" data-a="unpub">${isMgr()?"Ask John to hide from staff":"Hide from staff"}</button>`:"")+`<button class="btn sm" data-a="fill">Fill empty days from the week before</button><button class="btn sm" data-a="impb">Import CSV</button><button class="btn sm" data-a="tpl">Download as CSV</button>`:""):`<label class="chk"><input type="checkbox" data-a="mine"${mineOnly?" checked":""}> My shifts only</label>`)+`</div>`;
  if(isPriv()&&!isPub)h+=`<div class="card" style="border-color:var(--gold)"><b>Draft month.</b> Staff can’t see ${MN[m]} ${y} yet. Add the shifts, then publish.${isMgr()?" John approves your changes and the publishing.":""}<div style="margin-top:8px"><button class="btn sm pri" style="width:auto" data-a="pub">${isMgr()?"Ask John to publish":"Publish for staff"}</button></div></div>`;
@@ -667,15 +673,35 @@ const isIOS=()=>/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platfo
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();instEvt=e;if(me)render()});
 window.addEventListener("appinstalled",()=>{instEvt=null;toast("Installed ✓ Find it on your home screen");if(me)render()});
 if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"))window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+if("serviceWorker" in navigator)navigator.serviceWorker.addEventListener("message",e=>{if(e.data==="refresh"&&me)loadAll(me.id).then(render).catch(()=>{})});
 async function installApp(){
  if(instEvt){instEvt.prompt();try{await instEvt.userChoice}catch(e){}instEvt=null;render();return}
  $("sh").innerHTML=`<h2>INSTALL THE APP</h2>`+(isIOS()?`<p class="hint">On iPhone, use Safari:</p><div class="rs">1. Tap the <b>Share</b> button (the square with the arrow) at the bottom.<br>2. Scroll down and tap <b>Add to Home Screen</b>.<br>3. Tap <b>Add</b>.</div>`:`<p class="hint">In Chrome:</p><div class="rs">1. Tap the <b>⋮</b> menu at the top right.<br>2. Tap <b>Install app</b> or <b>Add to Home screen</b>.<br>3. Tap <b>Install</b>.</div>`)+`<p class="hint">It gets its own icon, opens full screen, and you stay signed in.</p><button class="o" data-fl="close">Close</button>`;openOv()}
 const installCard=()=>standalone()?"":`<div class="card" style="display:flex;align-items:center;gap:12px"><div style="flex:1"><b>Get the app</b><div class="hint" style="margin:2px 0 0">Add the roster to your home screen.</div></div><button class="btn sm pri" style="width:auto" data-a="install">Install</button></div>`;
 
+
+/* ----- phone notifications ----- */
+const pushOK=()=>"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window&&(location.protocol==="https:"||location.hostname==="localhost");
+const pushNeedsInstall=()=>isIOS()&&!standalone();
+const pushOn=()=>pushOK()&&Notification.permission==="granted";
+const b64u=s=>{const p="=".repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from([...b].map(c=>c.charCodeAt(0)))};
+async function pushReg(){return await Promise.race([navigator.serviceWorker.ready,new Promise((_,j)=>setTimeout(()=>j(new Error("The app is still loading, try again in a sec.")),8000))])}
+async function pushEndpoint(){try{if(!pushOn())return null;const r=await pushReg();const s=await r.pushManager.getSubscription();return s?s.endpoint:null}catch(e){return null}}
+async function pushSync(){if(!pushOn()||DEMO)return;try{const r=await pushReg();let s=await r.pushManager.getSubscription();if(!s)s=await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(PUSH_KEY)});await api.savePush(s.toJSON())}catch(e){}}
+async function enablePush(){
+ if(pushNeedsInstall()){closeOv();$("sh").innerHTML=`<h2>NOTIFICATIONS</h2><p class="hint">On iPhone, notifications only work once the roster is installed on your home screen.</p><div class="rs">1. Tap <b>Share</b> in Safari.<br>2. Tap <b>Add to Home Screen</b>.<br>3. Open the roster from the new icon, then tap <b>Turn on notifications</b> again.</div><button class="o" data-fl="close">Close</button>`;openOv();return}
+ if(!pushOK()){toast("This phone or browser can’t do notifications","bad");return}
+ let p=Notification.permission;if(p==="default")p=await Notification.requestPermission();
+ if(p!=="granted"){closeOv();$("sh").innerHTML=`<h2>NOTIFICATIONS BLOCKED</h2><p class="hint">Your phone said no. To fix it, open your phone’s <b>Settings → Notifications</b> (or Chrome’s site settings), find the roster, allow notifications, then try again.</p><button class="o" data-fl="close">Close</button>`;openOv();render();return}
+ await guard(async()=>{const r=await pushReg();let s=await r.pushManager.getSubscription();if(!s)s=await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(PUSH_KEY)});await api.savePush(s.toJSON());await api.pushTest();closeOv();render();toast("Notifications on ✓ Test sent")})}
+const pushCard=()=>{if(!pushOK()||pushNeedsInstall()||Notification.permission!=="default")return"";try{if(localStorage.getItem("uh_hide_push"))return""}catch(e){}
+ return`<div class="card" style="display:flex;align-items:center;gap:12px"><div style="flex:1"><b>Get notified</b><div class="hint" style="margin:2px 0 0">Swaps, open shifts and a reminder the night before.</div></div><button class="btn sm pri" style="width:auto" data-a="push">Turn on</button><button class="btn sm" style="width:auto" data-a="pushhide" aria-label="Not now">✕</button></div>`};
+const pushMenu=()=>pushOn()?`<button class="o" data-a="pushtest" style="margin-top:14px">Notifications are on ✓ · send a test</button>`:pushOK()&&Notification.permission==="denied"?`<button class="o" data-a="push" style="margin-top:14px">Notifications are blocked · how to fix</button>`:`<button class="o" data-a="push" style="margin-top:14px">Turn on phone notifications</button>`;
+
 /* ----- bell + account menu ----- */
 function showBell(){$("sh").innerHTML=`<h2>NOTIFICATIONS</h2>`+(notes.length?notes.slice(0,40).map(n=>`<div class="row" style="${n.read?"opacity:.6":""}">${esc(n.text)}<br><i>${tm(n.at)}</i></div>`).join(""):'<div class="empty">Nothing yet.</div>')+`<button class="o" data-fl="close" style="margin-top:10px">Close</button>`;openOv();
  if(notes.some(n=>!n.read)){api.markRead(me.id).then(()=>{notes.forEach(n=>n.read=true);render()}).catch(()=>{})}}
-function showMenu(){$("sh").innerHTML=`<h2>${esc(me.name).toUpperCase()}</h2><div class="gt">Change password</div><input class="fld" id="cp0" type="password" placeholder="Current password" autocomplete="current-password"><input class="fld" id="cp1" type="password" placeholder="New password (6+ characters)" autocomplete="new-password"><div class="ferr" id="cperr"></div><button class="btn pri" data-a="cpgo">Change password</button>${standalone()?"":`<button class="o" data-a="install" style="margin-top:14px">Install the app on this phone</button>`}<button class="o" data-a="out" style="margin-top:14px">Sign out</button><button class="o" data-fl="close">Close</button>`;openOv()}
+function showMenu(){$("sh").innerHTML=`<h2>${esc(me.name).toUpperCase()}</h2><div class="gt">Change password</div><input class="fld" id="cp0" type="password" placeholder="Current password" autocomplete="current-password"><input class="fld" id="cp1" type="password" placeholder="New password (6+ characters)" autocomplete="new-password"><div class="ferr" id="cperr"></div><button class="btn pri" data-a="cpgo">Change password</button>${pushMenu()}${standalone()?"":`<button class="o" data-a="install" style="margin-top:14px">Install the app on this phone</button>`}<button class="o" data-a="out" style="margin-top:14px">Sign out</button><button class="o" data-fl="close">Close</button>`;openOv()}
 
 /* ===== EVENTS ===== */
 document.addEventListener("click",async e=>{
@@ -707,6 +733,9 @@ document.addEventListener("click",async e=>{
  if(!me)return;
  if(x==="tab"){tab=a.dataset.k;answering=null;animNext=true;if(tab==="staff")loadAccounts();render();scrollTo(0,0);return}
  if(x==="bell")return showBell();
+ if(x==="push")return enablePush();
+ if(x==="pushhide"){try{localStorage.setItem("uh_hide_push","1")}catch(e){}return render()}
+ if(x==="pushtest")return guard(async()=>{await api.pushTest();closeOv();toast("Test sent — check your phone")});
  if(x==="install"){try{localStorage.setItem("uh_hide_install","1")}catch(e){}return installApp()}
  if(x==="menu")return showMenu();
  if(x==="out")return signOut();
