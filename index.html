@@ -221,7 +221,7 @@ const isPH=ds=>phSet(+ds.slice(0,4)).has(ds);
 /* swap-shifts: on in the sandbox; set to true to switch it on for everyone */
 const TRADE_LIVE=true;
 /* open shifts, Me tab (pay, calendar, days off, availability): on in the sandbox; set to true for everyone */
-const NEW_LIVE=false;const newOn=()=>DEMO||NEW_LIVE;
+const NEW_LIVE=true;const newOn=()=>DEMO||NEW_LIVE;
 const TK=()=>DEMO?"uh_sbx_token":"uh_token";
 let DEMO=/[?&](demo|sandbox)\b/.test(location.search)||!!window.__MOCK__;try{if(sessionStorage.getItem("uh_practice"))DEMO=true}catch(e){}
 function errMsg(e){const m=(e&&(e.message||e.error_description||e.msg))||String(e||"Something went wrong");return m.replace(/^.*?ERROR:\s*/,"")}
@@ -272,7 +272,7 @@ function mockBackend(seed){
  const hash=p=>"h$"+btoa(unescape(encodeURIComponent("salt:"+p)));
  const fail=m=>{throw new Error(m)};
  const sess=pid=>{const token=Math.random().toString(36).slice(2)+Date.now().toString(36);S.sessions.push({token,person_id:pid});save();return{token,person_id:pid}};
- const admin=t=>{const s=S.sessions.find(x=>x.token===t),p=s&&S.people.find(x=>x.id===s.person_id);if(!p||p.role!=="admin"||p.status!=="active")fail("Only John can do that.");return p.id};
+ const admin=t=>{const s=S.sessions.find(x=>x.token===t),p=s&&S.people.find(x=>x.id===s.person_id);if(!p||!["admin","manager"].includes(p.role)||p.status!=="active")fail("Only John or a manager can do that.");return p.id};
  const priv=t=>{const s=S.sessions.find(x=>x.token===t),p=s&&S.people.find(x=>x.id===s.person_id);if(!p||!["admin","manager"].includes(p.role)||p.status!=="active")fail("Only John or a manager can see that.");return p.id};
  const pname=id=>(S.people.find(p=>p.id===id)||{}).name;
  const log=(by_id,text)=>S.log.push({id:S.seq++,at:nowI(),by_id,text});
@@ -296,9 +296,9 @@ function mockBackend(seed){
   change_password({p_token,p_old,p_new}){const s=S.sessions.find(x=>x.token===p_token);if(!s)fail("Please sign in again.");const a=S.accounts.find(x=>x.person_id===s.person_id);
    if(a.pw!==hash(p_old||""))fail("Your current password is wrong.");if(String(p_new||"").length<6)fail("Password needs at least 6 characters.");a.pw=hash(p_new);S.sessions=S.sessions.filter(x=>x.person_id!==s.person_id||x.token===p_token);save();return null},
   list_accounts({p_token}){priv(p_token);return S.accounts.map(a=>({person_id:a.person_id,email:a.email,reset:a.reset,created_at:a.created_at}))},
-  admin_reset({p_token,p_person}){const me=admin(p_token);if(p_person===me)fail("Use Change password for your own account.");const a=S.accounts.find(x=>x.person_id===p_person);if(!a)fail("They haven’t signed up yet.");
+  admin_reset({p_token,p_person}){const me=admin(p_token);if(p_person===me)fail("Use Change password for your own account.");if((S.people.find(x=>x.id===p_person)||{}).role==="admin"&&(S.people.find(x=>x.id===me)||{}).role!=="admin")fail("Only John can change John’s login.");const a=S.accounts.find(x=>x.person_id===p_person);if(!a)fail("They haven’t signed up yet.");
    a.reset=true;S.sessions=S.sessions.filter(x=>x.person_id!==p_person);log(me,"Reset the password for "+pname(p_person));changed("log");return null},
-  admin_unlink({p_token,p_person}){const me=admin(p_token);if(p_person===me)fail("You can’t remove your own login.");S.accounts=S.accounts.filter(x=>x.person_id!==p_person);S.sessions=S.sessions.filter(x=>x.person_id!==p_person);
+  admin_unlink({p_token,p_person}){const me=admin(p_token);if(p_person===me)fail("You can’t remove your own login.");if((S.people.find(x=>x.id===p_person)||{}).role==="admin")fail("Only John can change John’s login.");S.accounts=S.accounts.filter(x=>x.person_id!==p_person);S.sessions=S.sessions.filter(x=>x.person_id!==p_person);
    log(me,"Removed the login for "+pname(p_person)+" so they can sign up again");changed("log");return null}};
  return{
   _state:S,
@@ -323,8 +323,10 @@ let api=null;
 /* ===== STATE ===== */
 let me=null,token=null,people=[],P={},SM={},ACTIVE=[],SEL=[],days={},months={},reqs=[],logs=[],notes=[],accounts=null;
 let tab="roster",view=null,mineOnly=false,editMode=false,ed=null,goToday=true,animNext=false,flow=null,imp=null,openPerson=null,authMode="in",resetEmail=null,busy=false;
-const isAdm=()=>!!me&&me.role==="admin";
-const isMgr=()=>!!me&&me.role==="manager";
+const isOwner=()=>!!me&&me.role==="admin";
+/* managers have the same access as John */
+const isAdm=()=>!!me&&(me.role==="admin"||me.role==="manager");
+const isMgr=()=>false;
 const isPriv=()=>isAdm()||isMgr();
 const nm=k=>SM[k]?SM[k].name:(k||"");
 const G=ds=>days[ds]||blank();
@@ -383,7 +385,7 @@ let laterRender=false;const typing=()=>{const a=document.activeElement;return a&
 document.addEventListener("focusout",()=>setTimeout(()=>{if(laterRender&&!typing()){laterRender=false;render()}},80));
 function softRender(){/* overlay open: refresh the page behind it without closing the sheet */const y=scrollY;render();scrollTo(0,y)}
 async function expirePast(){const old=pending().filter(r=>r.day<TODAY);for(const r of old){await api.decide(r.id,{status:"void",reply:"The day passed before it was approved.",decided_at:new Date().toISOString()})}if(old.length)refreshSoon()}
-async function notify(ids,text){const rows=[...new Set(ids)].filter(i=>i&&me&&i!==me.id&&SM[i]).map(to_id=>({to_id,text}));if(rows.length)await api.addNotes(rows)}
+async function notify(ids,text){ids=ids.flatMap(i=>i==="admin"?["admin",...people.filter(p=>p.role==="manager"&&p.status==="active").map(p=>p.id)]:[i]);const rows=[...new Set(ids)].filter(i=>i&&me&&i!==me.id&&SM[i]).map(to_id=>({to_id,text}));if(rows.length)await api.addNotes(rows)}
 
 /* ===== RENDER ===== */
 function sbxBar(){let b=$("sbx");if(!DEMO){if(b)b.remove();return}
@@ -392,9 +394,9 @@ function sbxBar(){let b=$("sbx");if(!DEMO){if(b)b.remove();return}
  b.innerHTML=`<div><b>SANDBOX</b> · not the real roster · ${when}</div><div class="sbr"><label>View as <select id="sbxwho">${people.filter(p=>p.status==="active").map(p=>`<option value="${esc(p.id)}"${me&&me.id===p.id?" selected":""}>${esc(p.name)}${p.role==="admin"?" (admin)":""}</option>`).join("")}</select></label><a href="#" data-a="demoreset">Fresh copy</a></div>`}
 function render(){if(!me)return;sbxBar();
  const un=notes.filter(n=>!n.read).length;
- $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>${un?`<span class="bdg">${un}</span>`:""}</button><div><b>${esc(me.name)}${isAdm()?'<span class="rb">ADMIN</span>':isMgr()?'<span class="rb">MANAGER</span>':""}</b><a href="#" data-a="menu" style="color:var(--gold)">Account</a></div></div>`;
+ $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>${un?`<span class="bdg">${un}</span>`:""}</button><div><b>${esc(me.name)}${me.role==="admin"?'<span class="rb">OWNER</span>':me.role==="manager"?'<span class="rb">MANAGER</span>':""}</b><a href="#" data-a="menu" style="color:var(--gold)">Account</a></div></div>`;
  const n=pending().filter(canDecide).length;
- const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isAdm()||!newOn()?[]:[["me","Me"]]),...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
+ const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isOwner()||!newOn()?[]:[["me","Me"]]),...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
  if(!T.some(t=>t[0]===tab))tab="roster";
  $("tabs").innerHTML=T.map(([k,t])=>`<button data-a="tab" data-k="${k}" class="${tab===k?"on":""}">${IC[k]}<span>${t}</span></button>`).join("");
  $("view").innerHTML=tab==="roster"?vRoster():tab==="req"?vReq():tab==="me"?vMe():tab==="staff"?vStaff():vLog();
@@ -408,7 +410,7 @@ const DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 const plusMonth=ds=>{const d=parse(ds);const t=new Date(d.getFullYear(),d.getMonth()+1,d.getDate());if(t.getDate()!==d.getDate())t.setDate(0);return iso(t)};
 const dayOffOk=(k,ds)=>reqs.some(r=>r.type==="dayoff"&&r.status==="approved"&&r.from_id===k&&r.day===ds);
 const cantWork=(k,ds)=>((SM[k]&&SM[k].unavail)||[]).includes(parse(ds).getDay());
-const clash=(k,ds)=>dayOffOk(k,ds)?"day off":"";
+const clash=(k,ds)=>"";
 function shiftStats(k,ym){const o=fromYm(ym),ds=monthDates(o.y,o.m).filter(d=>{const x=days[d];return x&&(x.u.includes(k)||x.c.includes(k))});const done=ds.filter(d=>d<TODAY).length;return{total:ds.length,done,left:ds.length-done}}
 const daysUntil=ds=>Math.round((parse(ds)-parse(TODAY))/864e5);
 const openShifts=()=>pending().filter(r=>r.type==="open"&&r.day>=TODAY).sort((a,b)=>a.day<b.day?-1:1);
@@ -508,9 +510,6 @@ function vMe(){const k=me.id,n=new Date(),cur=ymk(n.getFullYear(),n.getMonth()),
   `<div class="pl"><span>Earned so far (${money(DAY_RATE)} a day)</span><b>${money(st.done*DAY_RATE)}</b></div><div class="pl b g"><span>Pay for the month</span><b>${money(st.total*DAY_RATE)}</b></div></div></div>`};
  let h=card(cur)+(months[nx]?card(nx):"");
  h+=`<div class="card"><h2>MY CALENDAR</h2><p class="hint">Adds all your upcoming shifts to your phone’s calendar. Your phone then reminds you at 7pm the night before each shift.</p><button class="btn pri" data-a="ics">Add my shifts to my calendar</button><p class="hint" style="margin-top:8px">Do this again after the roster changes or a new month comes out.</p></div>`;
- const mine=reqs.filter(r=>r.type==="dayoff"&&r.from_id===k).sort((a,b)=>a.day<b.day?1:-1).slice(0,8),mn=plusMonth(TODAY);
- h+=`<div class="card"><h2>ASK FOR A DAY OFF</h2><p class="hint">Ask at least a month ahead so John can plan around it. The earliest you can ask for right now is ${lab(mn)}.</p><label class="lb">Date<input class="fld" type="date" id="do_d" min="${mn}" value="${mn}"></label><label class="lb">Reason<textarea class="fld" id="do_r" rows="2" maxlength="300" placeholder="e.g. Family wedding"></textarea></label><div class="ferr" id="do_e"></div><button class="btn pri" data-a="dayoff">Ask John</button>`+
-  (mine.length?`<div style="margin-top:12px">`+mine.map(r=>`<div class="row"><b>${lab(r.day)}</b> <span class="st-${r.status==="approved"?"approved":r.status==="pending"?"pending":"declined"}">${ST[r.status]||r.status}</span>${r.reply?`<br><i>${esc(r.reply)}</i>`:""}${canWithdraw(r)?`<div style="margin-top:6px"><button class="btn sm" data-a="wd" data-id="${r.id}">Withdraw</button></div>`:""}</div>`).join("")+`</div>`:"")+`</div>`;
  return h}
 function makeIcs(){const k=me.id,ds=Object.keys(days).filter(d=>d>=TODAY&&months[d.slice(0,7)]&&(days[d].u.includes(k)||days[d].c.includes(k))).sort();
  if(!ds.length){toast("No upcoming shifts to add","bad");return}
@@ -586,13 +585,13 @@ function vLog(){const items=[...reqs.map(r=>({t:r.created_at,h:logReq(r)})),...l
 
 /* ----- staff (John) ----- */
 function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a),A=isAdm();
- const row=s=>{const a=acc[s.id],op=openPerson===s.id&&A,p=P[s.id];
+ const row=s=>{const a=acc[s.id],op=openPerson===s.id&&A&&(s.role!=="admin"||isOwner()),p=P[s.id];
   let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i>${s.role!=="admin"&&s.status==="active"&&newOn()?(()=>{const n0=new Date(),st=shiftStats(s.id,ymk(n0.getFullYear(),n0.getMonth())),un=(s.unavail||[]);return`<div class="em" style="color:var(--mut);font-size:12px">${st.total} shifts this month · ${money(st.total*DAY_RATE)}</div>`})():""}</div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
   if(op)h+=`<div class="pp"><label class="lb">Name<input class="fld" id="rn_${esc(s.id)}" value="${esc(s.name)}"></label><button class="btn sm" data-a="rename" data-id="${esc(s.id)}">Save name</button>`+
    (s.role==="admin"?`<p class="hint">Change your own password under Account at the top.</p>`:
    (a?`<button class="btn sm" data-a="reset" data-id="${esc(s.id)}"${a.reset?" disabled":""}>${a.reset?"Reset sent":"Reset password"}</button><button class="btn sm" data-a="unlink" data-id="${esc(s.id)}">Remove login</button>`:"")+
    (s.status==="left"?`<button class="btn sm" data-a="restore" data-id="${esc(s.id)}">Bring back</button>`:`<button class="btn sm" data-a="mgr" data-id="${esc(s.id)}">${s.role==="manager"?"Remove manager":"Make manager"}</button><button class="btn sm" data-a="left" data-id="${esc(s.id)}">Mark as left</button>`)+
-   `<p class="hint" style="margin-top:8px">${a?"Reset password: next time they sign in with their email, they choose a new one. Remove login: they can sign up again with a different email.":"They can sign up by choosing their name on the sign-up screen."}${s.status!=="left"?" Manager: sees everything you see, and any change they make waits for your OK. Mark as left: they lose access, but past shifts stay.":""}</p>`)+`</div>`;
+   `<p class="hint" style="margin-top:8px">${a?"Reset password: next time they sign in with their email, they choose a new one. Remove login: they can sign up again with a different email.":"They can sign up by choosing their name on the sign-up screen."}${s.status!=="left"?" Manager: same access as you, including approving requests and managing staff. Mark as left: they lose access, but past shifts stay.":""}</p>`)+`</div>`;
   return h};
  const act=people.filter(s=>s.status==="active"),lf=people.filter(s=>s.status==="left");
  if(!A)return `<p class="hint" style="padding:0 4px">View only. Only John can change the team.</p><div class="card" style="padding:4px 14px">${act.map(row).join("")}</div>`+(lf.length?`<h2 style="margin:16px 4px 10px">FORMER STAFF</h2><div class="card" style="padding:4px 14px">${lf.map(row).join("")}</div>`:"");
@@ -726,6 +725,7 @@ document.addEventListener("click",async e=>{
  if(!isPriv())return;
  /* John + manager. Manager changes become requests; account and people changes are John only */
  if(["rename","addp","reset","unlink","left","restore","mgr"].includes(x)&&!isAdm())return;
+ if(["rename","reset","unlink","left","mgr"].includes(x)&&SM[id]&&SM[id].role==="admin"&&!isOwner())return;
  if(x==="mgr"){const p=SM[id],to=p.role==="manager"?"staff":"manager";await guard(async()=>{await api.upsertPerson({id,role:to});await api.addLog(me.id,to==="manager"?`Made ${p.name} a manager`:`${p.name} is no longer a manager`);await notify([id],to==="manager"?"John made you a manager. You can now see everything and suggest roster changes for John to approve.":"You’re no longer a manager.");await loadAll();render();toast(to==="manager"?`${p.name} is now a manager ✓`:"Done")});return}
  if(x==="edit"){editMode=!editMode;render();return}
  if(x==="newm"){const l=allMonths(),n0=new Date(),last=l.length?fromYm(l[l.length-1]):addM({y:n0.getFullYear(),m:n0.getMonth()},-1);view=addM(last,1);editMode=true;animNext=true;render();toast(MN[view.m]+" "+view.y+" started as a draft");return}
