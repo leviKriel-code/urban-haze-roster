@@ -216,6 +216,8 @@ const isPH=ds=>phSet(+ds.slice(0,4)).has(ds);
    BACKEND. Supabase when configured; ?demo runs an offline copy in this
    browser only (for trying things out).
    ===================================================================== */
+/* swap-shifts: on in the sandbox; set to true to switch it on for everyone */
+const TRADE_LIVE=false;
 const TK=()=>DEMO?"uh_sbx_token":"uh_token";
 let DEMO=/[?&](demo|sandbox)\b/.test(location.search)||!!window.__MOCK__;try{if(sessionStorage.getItem("uh_practice"))DEMO=true}catch(e){}
 function errMsg(e){const m=(e&&(e.message||e.error_description||e.msg))||String(e||"Something went wrong");return m.replace(/^.*?ERROR:\s*/,"")}
@@ -332,14 +334,14 @@ function defaultView(){const n=new Date(),cur=ymk(n.getFullYear(),n.getMonth());
 
 /* request helpers */
 const pending=()=>reqs.filter(r=>r.status==="pending");
-const isShiftReq=r=>["swap","cancel","move"].includes(r.type);
+const isShiftReq=r=>["swap","trade","cancel","move"].includes(r.type);
 const pendKeys=()=>new Set(pending().filter(isShiftReq).map(r=>r.day+r.v+r.from_id));
-const approverOf=r=>r.type==="swap"&&!r.needs_john?r.to_id:"admin";
-const canDecide=r=>r.status==="pending"&&me&&(isAdm()||(r.type==="swap"&&!r.needs_john&&r.to_id===me.id));
+const approverOf=r=>(r.type==="swap"||r.type==="trade")&&!r.needs_john?r.to_id:"admin";
+const canDecide=r=>r.status==="pending"&&me&&(isAdm()||((r.type==="swap"||r.type==="trade")&&!r.needs_john&&r.to_id===me.id));
 const canWithdraw=r=>r.status==="pending"&&me&&r.by_id===me.id;
 const involves=r=>me&&(isPriv()||r.by_id===me.id||r.from_id===me.id||r.to_id===me.id);
-const desc=r=>r.type==="roster"?((r.extra||{}).label||"Roster change"):r.type==="publish"?`${(r.extra||{}).on?"Publish":"Hide"} ${MN[fromYm((r.extra||{}).ym||"2026-01").m]} ${fromYm((r.extra||{}).ym||"2026-01").y} ${(r.extra||{}).on?"for":"from"} staff`:r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
-const waitOn=r=>r.type==="swap"&&!r.needs_john?"Waiting for "+nm(r.to_id):"Waiting for John";
+const desc=r=>r.type==="trade"?((r.extra||{}).back?`Trade: ${nm(r.to_id)} takes ${nm(r.from_id)}’s ${V[r.v]} shift, ${nm(r.from_id)} takes ${nm(r.to_id)}’s ${V[r.extra.back.v]} shift on ${lab(r.extra.back.day)}`:`Trade: ${nm(r.from_id)} wants ${nm(r.to_id)} to take this ${V[r.v]} shift, for one of ${nm(r.to_id)}’s`):r.type==="roster"?((r.extra||{}).label||"Roster change"):r.type==="publish"?`${(r.extra||{}).on?"Publish":"Hide"} ${MN[fromYm((r.extra||{}).ym||"2026-01").m]} ${fromYm((r.extra||{}).ym||"2026-01").y} ${(r.extra||{}).on?"for":"from"} staff`:r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
+const waitOn=r=>(r.type==="swap"||r.type==="trade")&&!r.needs_john?"Waiting for "+nm(r.to_id):"Waiting for John";
 const ST={pending:"pending",approved:"approved",declined:"declined",withdrawn:"withdrawn",void:"couldn’t apply"};
 
 /* ===== UI BITS ===== */
@@ -431,12 +433,15 @@ function vRoster(){
 
 /* ----- request flow (bottom sheet, step 1: what; step 2: reason) ----- */
 function openShift(ds,v,who){if(ds<TODAY)return;if(!isPriv()&&who!==me.id)return;flow={ds,v,who};drawFlow();openOv()}
-function drawFlow(){const {ds,v,who,t,to}=flow,d=G(ds),on=working(ds),o=v==="u"?"c":"u",self=who===me.id,viaJohn=isMgr()&&!self;
- if(!t){$("sh").innerHTML=`<h2>${lab(ds).toUpperCase()} · ${V[v].toUpperCase()}</h2><p class="hint">${self?"Your shift.":esc(nm(who))+"’s shift."} ${isAdm()?"Changes apply straight away.":viaJohn?"Anything you change on someone else’s shift goes to John to approve.":"Who should take it? They get asked and say yes or no."}</p>`+
+function tradeOptions(a,k){return Object.keys(days).filter(ds=>ds>=TODAY&&ds!==(flow&&flow.ds)&&(months[ds.slice(0,7)]||isPriv())).sort().flatMap(ds=>{const d=days[ds];if(d.u.includes(a)||d.c.includes(a))return[];return["u","c"].filter(v=>d[v].includes(k)&&!pendKeys().has(ds+v+k)).map(v=>({day:ds,v}))})}
+function drawFlow(){const {ds,v,who,t,to}=flow,d=G(ds),on=working(ds),o=v==="u"?"c":"u",self=who===me.id,viaJohn=isMgr()&&!self,canTrade=self&&!isAdm()&&(DEMO||TRADE_LIVE),mode=canTrade&&flow.mode==="trade"?"trade":"give";
+ if(!t){$("sh").innerHTML=`<h2>${lab(ds).toUpperCase()} · ${V[v].toUpperCase()}</h2>`+(canTrade?`<div class="seg"><button class="${mode==="give"?"on":""}" data-fl="mode" data-m="give">Give it away</button><button class="${mode==="trade"?"on":""}" data-fl="mode" data-m="trade">Swap shifts</button></div>`:"")+
+  `<p class="hint">${mode==="trade"?"Pick who takes this shift. They then pick one of their shifts for you to cover in return.":(self?"Your shift. ":esc(nm(who))+"’s shift. ")+(isAdm()?"Changes apply straight away.":viaJohn?"Anything you change on someone else’s shift goes to John to approve.":"Who should take it? They get asked and say yes or no.")}</p>`+
+  (mode==="trade"?SEL.filter(k=>k!==who).map(k=>{if(on.has(k))return`<button class="o" disabled>${esc(P[k].n)} — already working</button>`;if(pending().some(q=>q.day===ds&&q.to_id===k))return`<button class="o" disabled>${esc(P[k].n)} — already asked for this day</button>`;const n=tradeOptions(who,k).length;return n?`<button class="o" data-fl="pick" data-t="trade" data-to="${esc(k)}">${esc(P[k].n)} — off, has ${n} shift${n===1?"":"s"} you could cover</button>`:`<button class="o" disabled>${esc(P[k].n)} — no shifts you could cover</button>`}).join("")+`<button class="o" data-fl="close">Close</button>`:
   SEL.filter(k=>k!==who).map(k=>on.has(k)?`<button class="o" disabled>${esc(P[k].n)} — already working</button>`:pending().some(q=>q.day===ds&&q.to_id===k)?`<button class="o" disabled>${esc(P[k].n)} — already asked for this day</button>`:`<button class="o" data-fl="pick" data-t="swap" data-to="${esc(k)}">${esc(P[k].n)} — off, ${isAdm()?"give them the shift":viaJohn?"ask John to give it to them":"ask them"}</button>`).join("")+
-  `<div class="gt">${isAdm()?"Other changes":"John has to approve these"}</div><button class="o" data-fl="pick" data-t="cancel">Cancel ${self?"my":"this"} shift, no replacement</button>`+(d["x"+o]?"":`<button class="o" data-fl="pick" data-t="move" data-to="${o}">Move to ${V[o]}</button>`)+`<button class="o" data-fl="close">Close</button>`;return}
- const what=t==="swap"?`${esc(nm(to))} takes ${self?"your":esc(nm(who))+"’s"} ${V[v]} shift`:t==="cancel"?`${self?"Your":esc(nm(who))+"’s"} ${V[v]} shift is cancelled, no replacement`:`${self?"You move":esc(nm(who))+" moves"} from ${V[v]} to ${V[to]}`;
- const goes=isAdm()?"This applies straight away.":t==="swap"&&!viaJohn?`${esc(nm(to))} gets asked and has to say yes.`:"John gets asked and has to approve it.";
+  `<div class="gt">${isAdm()?"Other changes":"John has to approve these"}</div><button class="o" data-fl="pick" data-t="cancel">Cancel ${self?"my":"this"} shift, no replacement</button>`+(d["x"+o]?"":`<button class="o" data-fl="pick" data-t="move" data-to="${o}">Move to ${V[o]}</button>`)+`<button class="o" data-fl="close">Close</button>`);return}
+ const what=t==="trade"?`${esc(nm(to))} takes your ${V[v]} shift, and you take one of ${esc(nm(to))}’s shifts in return`:t==="swap"?`${esc(nm(to))} takes ${self?"your":esc(nm(who))+"’s"} ${V[v]} shift`:t==="cancel"?`${self?"Your":esc(nm(who))+"’s"} ${V[v]} shift is cancelled, no replacement`:`${self?"You move":esc(nm(who))+" moves"} from ${V[v]} to ${V[to]}`;
+ const goes=t==="trade"?`${esc(nm(to))} picks which of their shifts you cover, then the roster swaps both.`:isAdm()?"This applies straight away.":t==="swap"&&!viaJohn?`${esc(nm(to))} gets asked and has to say yes.`:"John gets asked and has to approve it.";
  $("sh").innerHTML=`<h2>${lab(ds).toUpperCase()}</h2><div class="sum">${what}</div><p class="hint">${goes}</p><label class="lb">Reason${isAdm()?" (optional)":""}<textarea class="fld" id="why" rows="3" maxlength="300" placeholder="${isAdm()?"e.g. Hardus is off sick":"e.g. Family thing that evening"}"></textarea></label><div id="ferr" class="ferr"></div><div style="display:flex;gap:8px;margin-top:6px"><button class="btn pri" style="flex:1;width:auto" data-fl="send">${isAdm()?"Make the change":"Send request"}</button><button class="btn" style="flex:1" data-fl="back">Back</button></div>`;
  setTimeout(()=>{const w=$("why");if(w)w.focus()},50)}
 async function sendFlow(){const {ds,v,who,t,to}=flow,why=($("why").value||"").trim();
@@ -449,12 +454,18 @@ async function sendFlow(){const {ds,v,who,t,to}=flow,why=($("why").value||"").tr
   if(pending().some(q=>q.day===ds&&q.v===v&&q.from_id===who)){toast("There’s already a request for this shift","bad");return}
   const row=await api.addRequest(r);
   await notify([approverOf(row),who!==me.id?who:null],`${me.name} asked: ${desc(row)} on ${lab(ds)}. Reason: ${why}`);
-  closeOv();await loadAll();render();toast(t==="swap"&&!r.needs_john?`Sent to ${nm(to)} ✓`:"Sent to John ✓")})}
+  closeOv();await loadAll();render();toast((t==="swap"||t==="trade")&&!r.needs_john?`Sent to ${nm(to)} ✓`:"Sent to John ✓")})}
 
 /* apply a change to the roster after checking it's still valid (fresh from the server) */
 async function applyChange(r){
  if(r.type==="publish"){const x=r.extra||{};await api.upsertMonth(x.ym,!!x.on);await api.addLog(me.id,`${x.on?"Published":"Hid"} ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} (asked by ${nm(r.by_id)})`);if(x.on)await notify(ACTIVE,`The ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} roster is out. Check your shifts.`);return true}
  if(r.type==="roster"){const x=r.extra||{},rows=(x.rows||[]).filter(q=>q.ds>=TODAY);if(!rows.length)return"those days have passed";await writeDays(rows,`${x.label} (asked by ${nm(r.by_id)})`);return true}
+ if(r.type==="trade"){const b=(r.extra||{}).back;if(!b)return"no shift was picked to trade";if(r.day<TODAY||b.day<TODAY)return"one of those days has passed";
+  const g=async ds=>{const f=await api.getDay(ds);return f?{u:f.u||[],c:f.c||[],ou:f.ou||[],oc:f.oc||[],xu:!!f.xu,xc:!!f.xc}:blank()};const d1=await g(r.day),d2=await g(b.day);
+  if(!d1[r.v].includes(r.from_id))return nm(r.from_id)+"’s shift changed since the request";if([...d1.u,...d1.c].includes(r.to_id))return nm(r.to_id)+" is already working "+lab(r.day);
+  if(!d2[b.v].includes(r.to_id))return nm(r.to_id)+"’s shift on "+lab(b.day)+" changed";if([...d2.u,...d2.c].includes(r.from_id))return nm(r.from_id)+" is already working "+lab(b.day);
+  const row=(ds,d,v,out,inn)=>({day:ds,u:v==="u"?d.u.map(x=>x===out?inn:x):[...d.u],c:v==="c"?d.c.map(x=>x===out?inn:x):[...d.c],ou:d.ou,oc:d.oc,xu:d.xu,xc:d.xc});
+  await api.upsertDays([row(r.day,d1,r.v,r.from_id,r.to_id),row(b.day,d2,b.v,r.to_id,r.from_id)]);return true}
  if(r.day<TODAY)return"that day has passed";
  const fresh=await api.getDay(r.day),d=fresh?{u:fresh.u||[],c:fresh.c||[],ou:fresh.ou||[],oc:fresh.oc||[],xu:!!fresh.xu,xc:!!fresh.xc}:blank();
  if(!d[r.v].includes(r.from_id))return"the shift changed since the request";
@@ -470,7 +481,10 @@ const reqHead=r=>isShiftReq(r)?`<b>${lab(r.day)}</b> · ${esc(desc(r))}${r.needs
 const reqMeta=r=>`<div class="rq">${r.reason?`<div><span>Reason</span> ${esc(r.reason)}</div>`:""}${r.reply?`<div><span>${r.status==="void"?"Note":"Answer"}</span> ${esc(r.reply)}</div>`:""}</div>`;
 function reqCard(r){const dec=canDecide(r),ans=answering&&answering.id===r.id?answering:null;
  let h=`<div class="row">${reqHead(r)}<br><i>Asked by ${esc(nm(r.by_id))} · ${tm(r.created_at)}</i>${reqMeta(r)}<div style="margin-top:8px">`;
- if(ans){h+=`<label class="lb">${ans.ok?"Note (optional)":"Why not? (needed)"}<textarea class="fld" id="ansr" rows="2" maxlength="300"></textarea></label><div class="ferr" id="aerr"></div><button class="btn sm pri" style="width:auto" data-a="ansgo" data-id="${r.id}">${ans.ok?"Yes, approve":"Decline"}</button><button class="btn sm" data-a="anscx">Back</button>`}
+ if(ans&&ans.ok&&r.type==="trade"){const opts=tradeOptions(r.from_id,r.to_id).filter(o=>o.day!==r.day);
+  h+=opts.length?`<div class="lb" style="margin-bottom:6px">Pick which of ${r.to_id===me.id?"your":esc(nm(r.to_id))+"’s"} shifts ${esc(nm(r.from_id))} covers:</div>`+opts.map((o,i)=>`<label class="chk" style="display:flex;margin:4px 0"><input type="radio" name="tb" value="${o.day}|${o.v}"${i===0?" checked":""}> ${lab(o.day)} · ${V[o.v]}</label>`).join("")+`<label class="lb">Note (optional)<textarea class="fld" id="ansr" rows="2" maxlength="300"></textarea></label><div class="ferr" id="aerr"></div><button class="btn sm pri" style="width:auto" data-a="ansgo" data-id="${r.id}">Yes, swap</button><button class="btn sm" data-a="anscx">Back</button>`
+   :`<div class="ferr">${esc(nm(r.from_id))} can’t cover any of ${r.to_id===me.id?"your":esc(nm(r.to_id))+"’s"} shifts (they’re working those days). Say no, or ask them to give it away instead.</div><button class="btn sm" data-a="anscx">Back</button>`}
+ else if(ans){h+=`<label class="lb">${ans.ok?"Note (optional)":"Why not? (needed)"}<textarea class="fld" id="ansr" rows="2" maxlength="300"></textarea></label><div class="ferr" id="aerr"></div><button class="btn sm pri" style="width:auto" data-a="ansgo" data-id="${r.id}">${ans.ok?"Yes, approve":"Decline"}</button><button class="btn sm" data-a="anscx">Back</button>`}
  else{h+=(dec?`<button class="btn sm pri" style="width:auto" data-a="yes" data-id="${r.id}">Yes</button><button class="btn sm" data-a="no" data-id="${r.id}">No</button>`:`<span class="st-pending">${esc(waitOn(r))}</span> `)+(canWithdraw(r)?`<button class="btn sm" data-a="wd" data-id="${r.id}">Withdraw</button>`:"")}
  return h+`</div></div>`}
 let answering=null;
@@ -484,12 +498,14 @@ function vReq(){const p=pending().filter(involves).sort((a,b)=>a.created_at<b.cr
 async function answer(id,ok){const r=reqs.find(x=>x.id===id);if(!r)return;const note=(($("ansr")||{}).value||"").trim();
  if(!ok&&note.length<3){$("aerr").textContent="Please say why.";return}
  await guard(async()=>{
-  if(ok){/* lock the answer in first, so two people can't both act on it */
-   const done=await api.decide(r.id,{status:"approved",reply:note,decided_by:me.id,decided_at:new Date().toISOString()});
+  if(ok){let patch={status:"approved",reply:note,decided_by:me.id,decided_at:new Date().toISOString()};
+   if(r.type==="trade"){const pick=document.querySelector("input[name=tb]:checked");if(!pick){$("aerr").textContent="Pick a shift to swap.";return}const [day,v]=pick.value.split("|");patch.extra={...(r.extra||{}),back:{day,v}};r.extra=patch.extra}
+   /* lock the answer in first, so two people can't both act on it */
+   const done=await api.decide(r.id,patch);
    if(!done){toast("Someone already answered this one","bad");answering=null;await loadAll();render();return}
    const res=await applyChange(r);
    if(res!==true){await api.setReq(r.id,{status:"void",reply:"Couldn’t apply: "+res});await notify([r.by_id,r.from_id],`Your request for ${lab(r.day)} couldn’t go through: ${res}`);answering=null;await loadAll();render();toast("Couldn’t apply: "+res,"bad");return}
-   await notify([r.by_id,r.from_id,r.type==="swap"?r.to_id:null],`${me.name} said yes: ${desc(r)} on ${lab(r.day)}${note?" ("+note+")":""}`);toast("Approved ✓ Roster updated")}
+   await notify([r.by_id,r.from_id,(r.type==="swap"||r.type==="trade")?r.to_id:null],`${me.name} said yes: ${desc(r)} on ${lab(r.day)}${note?" ("+note+")":""}`);toast("Approved ✓ Roster updated")}
   else{const done=await api.decide(r.id,{status:"declined",reply:note,decided_by:me.id,decided_at:new Date().toISOString()});
    if(!done){toast("Someone already answered this one","bad")}else{await notify([r.by_id,r.from_id],`${me.name} said no: ${desc(r)} on ${lab(r.day)}. ${note}`);toast("Declined")}}
   answering=null;await loadAll();render()})}
@@ -596,7 +612,7 @@ document.addEventListener("click",async e=>{
   else if(x==="save"){const r={...ed};await saveDays([r],`Set ${lab(r.ds)}: Urban Haze ${r.xu?"closed":r.u.map(nm).join(" + ")||"nobody"} · Cannabi.ZA ${r.xc?"closed":r.c.map(nm).join(" + ")||"nobody"}`)}
   else if(x==="close")closeOv();return}
  const fl=e.target.closest("[data-fl]");
- if(fl){const x=fl.dataset.fl;if(x==="close")closeOv();else if(x==="pick"){flow.t=fl.dataset.t;flow.to=fl.dataset.to;drawFlow()}else if(x==="back"){flow.t=null;drawFlow()}else if(x==="send")await sendFlow();return}
+ if(fl){const x=fl.dataset.fl;if(x==="close")closeOv();else if(x==="mode"){flow.mode=fl.dataset.m;drawFlow()}else if(x==="pick"){flow.t=fl.dataset.t;flow.to=fl.dataset.to;drawFlow()}else if(x==="back"){flow.t=null;drawFlow()}else if(x==="send")await sendFlow();return}
  if(e.target.id==="ov"){closeOv();return}
  const chipEl=e.target.closest(".c[data-d]");
  if(chipEl&&!chipEl.disabled&&!editMode){openShift(chipEl.dataset.d,chipEl.dataset.v,chipEl.dataset.k);return}
