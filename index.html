@@ -227,33 +227,28 @@ const TK=()=>DEMO?"uh_sbx_token":"uh_token";
 let DEMO=/[?&](demo|sandbox)\b/.test(location.search)||!!window.__MOCK__;try{if(sessionStorage.getItem("uh_practice"))DEMO=true}catch(e){}
 function errMsg(e){const m=(e&&(e.message||e.error_description||e.msg))||String(e||"Something went wrong");return m.replace(/^.*?ERROR:\s*/,"")}
 
-function supabaseBackend(){
+function supabaseBackend(tok){
  const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{persistSession:false}});
  const q=async p=>{const {data,error}=await p;if(error)throw new Error(errMsg(error));return data};
+ const T=()=>tok||token;
+ /* everything goes through database functions that check the login */
+ const call=(f,a)=>q(sb.rpc(f,{p_token:T(),...(a||{})}));
  return{
   rpc:(f,a)=>q(sb.rpc(f,a)),
-  async loadAll(meId){
-   const [people,days,months,requests,log,notes]=await Promise.all([
-    q(sb.from("people").select("*").order("sort")),
-    q(sb.from("days").select("*").gte("day",iso(new Date(new Date().getFullYear()-1,new Date().getMonth(),1))).order("day").limit(1000)),
-    q(sb.from("months").select("*")),
-    q(sb.from("requests").select("*").order("created_at",{ascending:false}).limit(1000)),
-    q(sb.from("log").select("*").order("at",{ascending:false}).limit(400)),
-    meId?q(sb.from("notes").select("*").eq("to_id",meId).order("at",{ascending:false}).limit(60)):[]]);
-   return{people,days,months,requests,log,notes}},
-  people:()=>q(sb.from("people").select("*").order("sort")),
-  getDay:async ds=>(await q(sb.from("days").select("*").eq("day",ds)))[0]||null,
-  upsertDays:rows=>q(sb.from("days").upsert(rows.map(r=>({...r,updated_at:new Date().toISOString()})))),
-  upsertMonth:(ym,published)=>q(sb.from("months").upsert({ym,published})),
-  addRequest:async r=>(await q(sb.from("requests").insert(r).select()))[0],
+  loadAll:async()=>call("load_all"),
+  people:()=>q(sb.rpc("signup_people")),
+  getDay:async ds=>(await call("get_day",{p_day:ds}))||null,
+  upsertDays:rows=>call("upsert_days",{p_rows:rows}),
+  upsertMonth:(ym,published)=>call("upsert_month",{p_ym:ym,p_published:published}),
+  addRequest:r=>call("add_request",{p_r:r}),
   /* only changes a request that is still pending: returns null if someone else already decided it */
-  decide:async(id,patch)=>(await q(sb.from("requests").update(patch).eq("id",id).eq("status","pending").select()))[0]||null,
-  setReq:(id,patch)=>q(sb.from("requests").update(patch).eq("id",id)),
-  addLog:(by_id,text)=>q(sb.from("log").insert({by_id,text})),
-  addNotes:rows=>rows.length?q(sb.from("notes").insert(rows)):null,
-  markRead:id=>q(sb.from("notes").update({read:true}).eq("to_id",id).eq("read",false)),
-  upsertPerson:async p=>{const ex=(await q(sb.from("people").select("id").eq("id",p.id))).length;const {id,...rest}=p;return ex?q(sb.from("people").update(rest).eq("id",id)):q(sb.from("people").insert(p))},
-  subscribe(cb){try{sb.channel("roster").on("postgres_changes",{event:"*",schema:"public"},p=>cb(p.table)).subscribe()}catch(e){}}
+  decide:async(id,patch)=>(await call("decide_request",{p_id:id,p_patch:patch}))||null,
+  setReq:(id,patch)=>call("void_request",{p_id:id,p_reply:patch.reply||""}),
+  addLog:(by_id,text)=>call("add_log",{p_text:text}),
+  addNotes:rows=>rows.length?call("add_notes",{p_rows:rows}):null,
+  markRead:()=>call("mark_read"),
+  upsertPerson:p=>call("upsert_person",{p}),
+  subscribe(cb){try{sb.channel("roster").on("postgres_changes",{event:"*",schema:"public",table:"pulse"},()=>cb("all")).subscribe()}catch(e){}}
  }}
 
 function mockBackend(seed){
@@ -769,7 +764,8 @@ setInterval(()=>{if(me&&!document.hidden)refreshSoon("all")},60000);
 /* ===== START ===== */
 async function start(){
  if(DEMO){let seed=null,has=false;try{has=!!localStorage.getItem("uh_live_demo")}catch(e){}
-  if(!has&&SUPABASE_URL&&SUPABASE_ANON_KEY&&window.supabase){$("lc").innerHTML=`<div class="hint" style="text-align:center">Copying the live roster into your sandbox…</div>`;try{seed=await supabaseBackend().loadAll(null)}catch(e){seed=null}}
+  let lt=null;try{lt=localStorage.getItem("uh_token")}catch(e){}
+  if(!has&&lt&&SUPABASE_URL&&SUPABASE_ANON_KEY&&window.supabase){$("lc").innerHTML=`<div class="hint" style="text-align:center">Copying the live roster into your sandbox…</div>`;try{seed=await supabaseBackend(lt).loadAll()}catch(e){seed=null}}
   api=mockBackend(seed)}
  else if(!SUPABASE_URL||!SUPABASE_ANON_KEY){$("lc").innerHTML=`<div class="rs"><b>Almost there.</b><br>Open this file in a text editor and paste your Supabase Project URL and anon key into the two lines at the top of the script. </div><button class="btn pri" data-a="practice">TRY IT IN PRACTICE MODE</button><p class="hint" style="text-align:center;margin-top:10px">Practice mode keeps everything on this phone only.</p>`;$("login").style.display="";return}
  else if(!window.supabase){$("lc").innerHTML=`<div class="rs">Couldn’t load. Check your internet connection and refresh.</div>`;return}
