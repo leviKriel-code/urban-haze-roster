@@ -5,6 +5,7 @@
 <title>Urban Haze · Team Roster</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#0e0c09"><link rel="apple-touch-icon" href="icons/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="UH Roster">
 <style>
 :root{--bg:#070707;--card:#121211;--card2:#1a1915;--ln:#2b2719;--gold:#c8a56a;--gold2:#e8d3a6;--gold3:#7d6238;--tx:#f3eedd;--mut:#9b927a;--bad:#e2786a;--ok:#93d09a;color-scheme:dark;
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -442,7 +443,7 @@ function vRoster(){
  const i=l.indexOf(ym),prevOff=!isPriv()&&i<=0,nextOff=!isPriv()&&(i<0||i>=l.length-1);
  const am=isPriv()?allMonths():l.slice();if(!am.includes(ym)&&isPriv()){am.push(ym);am.sort()}
  const chips=am.map(s=>{const o=fromYm(s);return `<button data-a="gm" data-ym="${s}" class="${s===ym?"on":""}${months[s]?"":" dr"}">${M[o.m]}<small>${months[s]?o.y:"draft"}</small></button>`}).join("");
- let h=nextCard()+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
+ let h=nextCard()+((()=>{try{return localStorage.getItem("uh_hide_install")}catch(e){return null}})()?"":installCard())+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
  const mw=pending().filter(r=>!isShiftReq(r)).length;if(isMgr()&&mw)h+=`<div class="card" data-a="tab" data-k="req" style="cursor:pointer"><b>${mw} roster change${mw===1?"":"s"}</b> from you waiting for John ›</div>`;
  h+=`<div class="tb"><button class="btn sm" data-a="today">Today</button><button class="btn sm" data-a="print">Print</button>`+(isPriv()?`<button class="btn sm${editMode?" pri":""}" style="${editMode?"width:auto":""}" data-a="edit">${editMode?"✓ Done editing":"✎ Edit month"}</button><button class="btn sm" data-a="newm">＋ New month</button>`+(editMode?(isPub?`<button class="btn sm" data-a="unpub">${isMgr()?"Ask John to hide from staff":"Hide from staff"}</button>`:"")+`<button class="btn sm" data-a="fill">Fill empty days from the week before</button><button class="btn sm" data-a="impb">Import CSV</button><button class="btn sm" data-a="tpl">Download as CSV</button>`:""):`<label class="chk"><input type="checkbox" data-a="mine"${mineOnly?" checked":""}> My shifts only</label>`)+`</div>`;
  if(isPriv()&&!isPub)h+=`<div class="card" style="border-color:var(--gold)"><b>Draft month.</b> Staff can’t see ${MN[m]} ${y} yet. Add the shifts, then publish.${isMgr()?" John approves your changes and the publishing.":""}<div style="margin-top:8px"><button class="btn sm pri" style="width:auto" data-a="pub">${isMgr()?"Ask John to publish":"Publish for staff"}</button></div></div>`;
@@ -664,10 +665,22 @@ function printMonth(){const y=view.y,m=view.m,rows=monthDates(y,m).map(ds=>{cons
  const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Roster ${MN[m]} ${y}</title><style>body{font:13px Arial,sans-serif;margin:24px;color:#111}h1{font:700 20px Georgia,serif;letter-spacing:.1em;margin:0 0 4px}p{color:#666;margin:0 0 14px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}th{background:#111;color:#d9b878}</style></head><body><h1>URBAN HAZE · ROSTER</h1><p>${MN[m]} ${y} · printed ${new Date().toLocaleDateString()}</p><table><tr><th>Date</th><th>Urban Haze</th><th>Cannabi.ZA</th></tr>${rows}</table><script>window.onload=()=>setTimeout(()=>print(),200)<\/script></body></html>`;
  const w=window.open("","_blank");if(w){w.document.write(html);w.document.close()}else saveFile("roster-"+ymk(y,m)+".html",html,"text/html")}
 
+/* ----- install as an app ----- */
+let instEvt=null;
+const standalone=()=>matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
+const isIOS=()=>/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();instEvt=e;if(me)render()});
+window.addEventListener("appinstalled",()=>{instEvt=null;toast("Installed ✓ Find it on your home screen");if(me)render()});
+if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"))window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+async function installApp(){
+ if(instEvt){instEvt.prompt();try{await instEvt.userChoice}catch(e){}instEvt=null;render();return}
+ $("sh").innerHTML=`<h2>INSTALL THE APP</h2>`+(isIOS()?`<p class="hint">On iPhone, use Safari:</p><div class="rs">1. Tap the <b>Share</b> button (the square with the arrow) at the bottom.<br>2. Scroll down and tap <b>Add to Home Screen</b>.<br>3. Tap <b>Add</b>.</div>`:`<p class="hint">In Chrome:</p><div class="rs">1. Tap the <b>⋮</b> menu at the top right.<br>2. Tap <b>Install app</b> or <b>Add to Home screen</b>.<br>3. Tap <b>Install</b>.</div>`)+`<p class="hint">It gets its own icon, opens full screen, and you stay signed in.</p><button class="o" data-fl="close">Close</button>`;openOv()}
+const installCard=()=>standalone()?"":`<div class="card" style="display:flex;align-items:center;gap:12px"><div style="flex:1"><b>Get the app</b><div class="hint" style="margin:2px 0 0">Add the roster to your home screen.</div></div><button class="btn sm pri" style="width:auto" data-a="install">Install</button></div>`;
+
 /* ----- bell + account menu ----- */
 function showBell(){$("sh").innerHTML=`<h2>NOTIFICATIONS</h2>`+(notes.length?notes.slice(0,40).map(n=>`<div class="row" style="${n.read?"opacity:.6":""}">${esc(n.text)}<br><i>${tm(n.at)}</i></div>`).join(""):'<div class="empty">Nothing yet.</div>')+`<button class="o" data-fl="close" style="margin-top:10px">Close</button>`;openOv();
  if(notes.some(n=>!n.read)){api.markRead(me.id).then(()=>{notes.forEach(n=>n.read=true);render()}).catch(()=>{})}}
-function showMenu(){$("sh").innerHTML=`<h2>${esc(me.name).toUpperCase()}</h2><div class="gt">Change password</div><input class="fld" id="cp0" type="password" placeholder="Current password" autocomplete="current-password"><input class="fld" id="cp1" type="password" placeholder="New password (6+ characters)" autocomplete="new-password"><div class="ferr" id="cperr"></div><button class="btn pri" data-a="cpgo">Change password</button><button class="o" data-a="out" style="margin-top:14px">Sign out</button><button class="o" data-fl="close">Close</button>`;openOv()}
+function showMenu(){$("sh").innerHTML=`<h2>${esc(me.name).toUpperCase()}</h2><div class="gt">Change password</div><input class="fld" id="cp0" type="password" placeholder="Current password" autocomplete="current-password"><input class="fld" id="cp1" type="password" placeholder="New password (6+ characters)" autocomplete="new-password"><div class="ferr" id="cperr"></div><button class="btn pri" data-a="cpgo">Change password</button>${standalone()?"":`<button class="o" data-a="install" style="margin-top:14px">Install the app on this phone</button>`}<button class="o" data-a="out" style="margin-top:14px">Sign out</button><button class="o" data-fl="close">Close</button>`;openOv()}
 
 /* ===== EVENTS ===== */
 document.addEventListener("click",async e=>{
@@ -699,6 +712,7 @@ document.addEventListener("click",async e=>{
  if(!me)return;
  if(x==="tab"){tab=a.dataset.k;answering=null;animNext=true;if(tab==="staff")loadAccounts();render();scrollTo(0,0);return}
  if(x==="bell")return showBell();
+ if(x==="install"){try{localStorage.setItem("uh_hide_install","1")}catch(e){}return installApp()}
  if(x==="menu")return showMenu();
  if(x==="out")return signOut();
  if(x==="cpgo"){const o=$("cp0").value,n=$("cp1").value;if(n.length<6){$("cperr").textContent="New password needs at least 6 characters.";return}
