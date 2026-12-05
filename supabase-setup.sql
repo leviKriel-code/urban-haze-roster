@@ -310,3 +310,16 @@ insert into days(day,u,c,ou,oc,xu,xc) values
 ('2026-12-31','["P", "M"]'::jsonb,'["L"]'::jsonb,'["P", "M"]'::jsonb,'["L"]'::jsonb,false,false)
 on conflict (day) do nothing;
 
+
+-- ---------- MANAGER ROLE (added 5 Dec 2026) ----------
+alter table requests add column if not exists needs_john boolean not null default false;
+alter table requests add column if not exists extra jsonb;
+create or replace function list_accounts(p_token text) returns json
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if not exists (select 1 from sessions s join people p on p.id = s.person_id
+                 where s.token = p_token and p.role in ('admin','manager') and p.status = 'active') then
+    raise exception 'Only John or a manager can see that.';
+  end if;
+  return (select coalesce(json_agg(json_build_object('person_id', person_id, 'email', email, 'reset', reset, 'created_at', created_at)), '[]'::json) from accounts);
+end $$;

@@ -267,6 +267,7 @@ function mockBackend(seed){
  const fail=m=>{throw new Error(m)};
  const sess=pid=>{const token=Math.random().toString(36).slice(2)+Date.now().toString(36);S.sessions.push({token,person_id:pid});save();return{token,person_id:pid}};
  const admin=t=>{const s=S.sessions.find(x=>x.token===t),p=s&&S.people.find(x=>x.id===s.person_id);if(!p||p.role!=="admin"||p.status!=="active")fail("Only John can do that.");return p.id};
+ const priv=t=>{const s=S.sessions.find(x=>x.token===t),p=s&&S.people.find(x=>x.id===s.person_id);if(!p||!["admin","manager"].includes(p.role)||p.status!=="active")fail("Only John or a manager can see that.");return p.id};
  const pname=id=>(S.people.find(p=>p.id===id)||{}).name;
  const log=(by_id,text)=>S.log.push({id:S.seq++,at:nowI(),by_id,text});
  const R={
@@ -288,7 +289,7 @@ function mockBackend(seed){
   sign_out({p_token}){S.sessions=S.sessions.filter(x=>x.token!==p_token);save();return null},
   change_password({p_token,p_old,p_new}){const s=S.sessions.find(x=>x.token===p_token);if(!s)fail("Please sign in again.");const a=S.accounts.find(x=>x.person_id===s.person_id);
    if(a.pw!==hash(p_old||""))fail("Your current password is wrong.");if(String(p_new||"").length<6)fail("Password needs at least 6 characters.");a.pw=hash(p_new);S.sessions=S.sessions.filter(x=>x.person_id!==s.person_id||x.token===p_token);save();return null},
-  list_accounts({p_token}){admin(p_token);return S.accounts.map(a=>({person_id:a.person_id,email:a.email,reset:a.reset,created_at:a.created_at}))},
+  list_accounts({p_token}){priv(p_token);return S.accounts.map(a=>({person_id:a.person_id,email:a.email,reset:a.reset,created_at:a.created_at}))},
   admin_reset({p_token,p_person}){const me=admin(p_token);if(p_person===me)fail("Use Change password for your own account.");const a=S.accounts.find(x=>x.person_id===p_person);if(!a)fail("They haven’t signed up yet.");
    a.reset=true;S.sessions=S.sessions.filter(x=>x.person_id!==p_person);log(me,"Reset the password for "+pname(p_person));changed("log");return null},
   admin_unlink({p_token,p_person}){const me=admin(p_token);if(p_person===me)fail("You can’t remove your own login.");S.accounts=S.accounts.filter(x=>x.person_id!==p_person);S.sessions=S.sessions.filter(x=>x.person_id!==p_person);
@@ -317,6 +318,8 @@ let api=null;
 let me=null,token=null,people=[],P={},SM={},ACTIVE=[],SEL=[],days={},months={},reqs=[],logs=[],notes=[],accounts=null;
 let tab="roster",view=null,mineOnly=false,editMode=false,ed=null,goToday=true,animNext=false,flow=null,imp=null,openPerson=null,authMode="in",resetEmail=null,busy=false;
 const isAdm=()=>!!me&&me.role==="admin";
+const isMgr=()=>!!me&&me.role==="manager";
+const isPriv=()=>isAdm()||isMgr();
 const nm=k=>SM[k]?SM[k].name:(k||"");
 const G=ds=>days[ds]||blank();
 const working=ds=>new Set([...G(ds).u,...G(ds).c]);
@@ -325,17 +328,18 @@ const pubList=()=>Object.keys(months).filter(k=>months[k]).sort();
 const allMonths=()=>[...new Set([...Object.keys(months),...Object.keys(days).filter(d=>filled(days[d])).map(d=>d.slice(0,7))])].sort();
 function buildP(){P={};SM={};people.forEach(s=>{SM[s.id]=s;const c=PAL[(s.color||0)%PAL.length];P[s.id]={n:s.name,bg:c[0],fg:c[1]}});
  ACTIVE=people.filter(s=>s.role!=="admin"&&s.status==="active").map(s=>s.id);SEL=ACTIVE}
-function defaultView(){const n=new Date(),cur=ymk(n.getFullYear(),n.getMonth());if(isAdm())return fromYm(cur);const l=pubList();if(!l.length||l.includes(cur))return fromYm(cur);return fromYm(l.filter(x=>x<=cur).pop()||l[0])}
+function defaultView(){const n=new Date(),cur=ymk(n.getFullYear(),n.getMonth());if(isPriv())return fromYm(cur);const l=pubList();if(!l.length||l.includes(cur))return fromYm(cur);return fromYm(l.filter(x=>x<=cur).pop()||l[0])}
 
 /* request helpers */
 const pending=()=>reqs.filter(r=>r.status==="pending");
-const pendKeys=()=>new Set(pending().map(r=>r.day+r.v+r.from_id));
-const approverOf=r=>r.type==="swap"?r.to_id:"admin";
-const canDecide=r=>r.status==="pending"&&me&&(isAdm()||(r.type==="swap"&&r.to_id===me.id));
+const isShiftReq=r=>["swap","cancel","move"].includes(r.type);
+const pendKeys=()=>new Set(pending().filter(isShiftReq).map(r=>r.day+r.v+r.from_id));
+const approverOf=r=>r.type==="swap"&&!r.needs_john?r.to_id:"admin";
+const canDecide=r=>r.status==="pending"&&me&&(isAdm()||(r.type==="swap"&&!r.needs_john&&r.to_id===me.id));
 const canWithdraw=r=>r.status==="pending"&&me&&r.by_id===me.id;
-const involves=r=>me&&(isAdm()||r.by_id===me.id||r.from_id===me.id||r.to_id===me.id);
-const desc=r=>r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
-const waitOn=r=>r.type==="swap"?"Waiting for "+nm(r.to_id):"Waiting for John";
+const involves=r=>me&&(isPriv()||r.by_id===me.id||r.from_id===me.id||r.to_id===me.id);
+const desc=r=>r.type==="roster"?((r.extra||{}).label||"Roster change"):r.type==="publish"?`${(r.extra||{}).on?"Publish":"Hide"} ${MN[fromYm((r.extra||{}).ym||"2026-01").m]} ${fromYm((r.extra||{}).ym||"2026-01").y} ${(r.extra||{}).on?"for":"from"} staff`:r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
+const waitOn=r=>r.type==="swap"&&!r.needs_john?"Waiting for "+nm(r.to_id):"Waiting for John";
 const ST={pending:"pending",approved:"approved",declined:"declined",withdrawn:"withdrawn",void:"couldn’t apply"};
 
 /* ===== UI BITS ===== */
@@ -367,7 +371,7 @@ async function signOut(){try{if(token)await api.rpc("sign_out",{p_token:token})}
 async function loadAll(pid){const d=await api.loadAll(pid||(me&&me.id));
  people=d.people;buildP();days={};d.days.forEach(r=>{days[r.day]={u:r.u||[],c:r.c||[],ou:r.ou||[],oc:r.oc||[],xu:!!r.xu,xc:!!r.xc}});
  months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes}
-async function loadAccounts(){if(!isAdm())return;try{accounts=await api.rpc("list_accounts",{p_token:token});if(tab==="staff")render()}catch(e){accounts=null}}
+async function loadAccounts(){if(!isPriv())return;try{accounts=await api.rpc("list_accounts",{p_token:token});if(tab==="staff")render()}catch(e){accounts=null}}
 let rt;function refreshSoon(t){clearTimeout(rt);rt=setTimeout(async()=>{if(!me)return;try{TODAY=iso(new Date());await loadAll();const f=SM[me.id];if(!f||f.status!=="active"){await signOut();return}me=f;if(typing()){laterRender=true;return}if(!$("ov").style.display||$("ov").style.display==="none")render();else softRender();if(t==="all"||t==="accounts")loadAccounts()}catch(e){}},350)}
 let laterRender=false;const typing=()=>{const a=document.activeElement;return a&&$("view").contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)};
 document.addEventListener("focusout",()=>setTimeout(()=>{if(laterRender&&!typing()){laterRender=false;render()}},80));
@@ -382,9 +386,9 @@ function sbxBar(){let b=$("sbx");if(!DEMO){if(b)b.remove();return}
  b.innerHTML=`<div><b>SANDBOX</b> · not the real roster · ${when}</div><div class="sbr"><label>View as <select id="sbxwho">${people.filter(p=>p.status==="active").map(p=>`<option value="${esc(p.id)}"${me&&me.id===p.id?" selected":""}>${esc(p.name)}${p.role==="admin"?" (admin)":""}</option>`).join("")}</select></label><a href="#" data-a="demoreset">Fresh copy</a></div>`}
 function render(){if(!me)return;sbxBar();
  const un=notes.filter(n=>!n.read).length;
- $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>${un?`<span class="bdg">${un}</span>`:""}</button><div><b>${esc(me.name)}${isAdm()?'<span class="rb">ADMIN</span>':""}</b><a href="#" data-a="menu" style="color:var(--gold)">Account</a></div></div>`;
+ $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>${un?`<span class="bdg">${un}</span>`:""}</button><div><b>${esc(me.name)}${isAdm()?'<span class="rb">ADMIN</span>':isMgr()?'<span class="rb">MANAGER</span>':""}</b><a href="#" data-a="menu" style="color:var(--gold)">Account</a></div></div>`;
  const n=pending().filter(canDecide).length;
- const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isAdm()?[["staff","Staff"]]:[]),["log","Log"]];
+ const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
  if(!T.some(t=>t[0]===tab))tab="roster";
  $("tabs").innerHTML=T.map(([k,t])=>`<button data-a="tab" data-k="${k}" class="${tab===k?"on":""}">${IC[k]}<span>${t}</span></button>`).join("");
  $("view").innerHTML=tab==="roster"?vRoster():tab==="req"?vReq():tab==="staff"?vStaff():vLog();
@@ -400,22 +404,23 @@ function nextCard(){
  if(!ds)return`<div class="next"><div class="nl">YOUR NEXT SHIFT</div><div class="nd">Nothing scheduled yet</div><div class="ns">You’ll see it here once John adds more shifts</div></div>`;
  const df=Math.round((parse(ds)-parse(TODAY))/864e5),rel=df===0?"Today":df===1?"Tomorrow":"In "+df+" days";
  return`<div class="next"><div class="nl">YOUR NEXT SHIFT</div><div class="nd">${lab(ds)}</div><div class="ns">${days[ds].u.includes(k)?V.u:V.c} · ${rel}</div></div>`}
-const chip=(k,ds,v,pend)=>{const d=G(ds),ch=!(v==="u"?d.ou:d.oc).includes(k),pd=pend.has(ds+v+k),p=P[k]||{n:k,bg:"#333",fg:"#ddd"},mine=me&&k===me.id,lock=ds<TODAY||pd||(!isAdm()&&!mine);
+const chip=(k,ds,v,pend)=>{const d=G(ds),ch=!(v==="u"?d.ou:d.oc).includes(k),pd=pend.has(ds+v+k),p=P[k]||{n:k,bg:"#333",fg:"#ddd"},mine=me&&k===me.id,lock=ds<TODAY||pd||(!isPriv()&&!mine);
  return `<button${lock?" disabled":""} class="c${ch?" ch":""}${mine?" me":""}" data-d="${ds}" data-v="${v}" data-k="${esc(k)}" style="background:${p.bg};color:${p.fg}">${esc(p.n)}${pd?" ⏳":""}</button>`};
 const cell=(ds,v,pend)=>{const d=G(ds);if(d["x"+v])return'<div class="cl">Closed</div>';const o=v==="u"?d.ou:d.oc;
  const h=d[v].map(k=>chip(k,ds,v,pend)).join("")+o.filter(k=>!d[v].includes(k)&&P[k]).map(k=>`<span class="c rm" style="background:${P[k].bg};color:${P[k].fg}">${esc(P[k].n)}</span>`).join("");return h||'<div class="cl">–</div>'};
 function vRoster(){
  const pend=pendKeys(),y=view.y,m=view.m,ym=ymk(y,m),dates=monthDates(y,m),has=dates.some(ds=>filled(days[ds])),isPub=!!months[ym],l=pubList();
  const cnt={};ACTIVE.forEach(k=>cnt[k]=0);dates.forEach(ds=>{const d=G(ds);d.u.concat(d.c).forEach(k=>{if(k in cnt)cnt[k]++})});
- const i=l.indexOf(ym),prevOff=!isAdm()&&i<=0,nextOff=!isAdm()&&(i<0||i>=l.length-1);
- const am=isAdm()?allMonths():l.slice();if(!am.includes(ym)&&isAdm()){am.push(ym);am.sort()}
+ const i=l.indexOf(ym),prevOff=!isPriv()&&i<=0,nextOff=!isPriv()&&(i<0||i>=l.length-1);
+ const am=isPriv()?allMonths():l.slice();if(!am.includes(ym)&&isPriv()){am.push(ym);am.sort()}
  const chips=am.map(s=>{const o=fromYm(s);return `<button data-a="gm" data-ym="${s}" class="${s===ym?"on":""}${months[s]?"":" dr"}">${M[o.m]}<small>${months[s]?o.y:"draft"}</small></button>`}).join("");
  let h=nextCard()+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
- h+=`<div class="tb"><button class="btn sm" data-a="today">Today</button><button class="btn sm" data-a="print">Print</button>`+(isAdm()?`<button class="btn sm${editMode?" pri":""}" style="${editMode?"width:auto":""}" data-a="edit">${editMode?"✓ Done editing":"✎ Edit month"}</button><button class="btn sm" data-a="newm">＋ New month</button>`+(editMode?(isPub?`<button class="btn sm" data-a="unpub">Hide from staff</button>`:"")+`<button class="btn sm" data-a="fill">Fill empty days from the week before</button><button class="btn sm" data-a="impb">Import CSV</button><button class="btn sm" data-a="tpl">Download as CSV</button>`:""):`<label class="chk"><input type="checkbox" data-a="mine"${mineOnly?" checked":""}> My shifts only</label>`)+`</div>`;
- if(isAdm()&&!isPub)h+=`<div class="card" style="border-color:var(--gold)"><b>Draft month.</b> Staff can’t see ${MN[m]} ${y} yet. Add the shifts, then publish.<div style="margin-top:8px"><button class="btn sm pri" style="width:auto" data-a="pub">Publish for staff</button></div></div>`;
+ const mw=pending().filter(r=>!isShiftReq(r)).length;if(isMgr()&&mw)h+=`<div class="card" data-a="tab" data-k="req" style="cursor:pointer"><b>${mw} roster change${mw===1?"":"s"}</b> from you waiting for John ›</div>`;
+ h+=`<div class="tb"><button class="btn sm" data-a="today">Today</button><button class="btn sm" data-a="print">Print</button>`+(isPriv()?`<button class="btn sm${editMode?" pri":""}" style="${editMode?"width:auto":""}" data-a="edit">${editMode?"✓ Done editing":"✎ Edit month"}</button><button class="btn sm" data-a="newm">＋ New month</button>`+(editMode?(isPub?`<button class="btn sm" data-a="unpub">${isMgr()?"Ask John to hide from staff":"Hide from staff"}</button>`:"")+`<button class="btn sm" data-a="fill">Fill empty days from the week before</button><button class="btn sm" data-a="impb">Import CSV</button><button class="btn sm" data-a="tpl">Download as CSV</button>`:""):`<label class="chk"><input type="checkbox" data-a="mine"${mineOnly?" checked":""}> My shifts only</label>`)+`</div>`;
+ if(isPriv()&&!isPub)h+=`<div class="card" style="border-color:var(--gold)"><b>Draft month.</b> Staff can’t see ${MN[m]} ${y} yet. Add the shifts, then publish.${isMgr()?" John approves your changes and the publishing.":""}<div style="margin-top:8px"><button class="btn sm pri" style="width:auto" data-a="pub">${isMgr()?"Ask John to publish":"Publish for staff"}</button></div></div>`;
  h+=`<div class="msum"><span class="ml">Shifts this month</span>`+ACTIVE.map(k=>`<span>${esc(P[k].n)} <b>${cnt[k]}</b></span>`).join("")+`</div>`;
- h+=`<p class="hint">${editMode?"Tap any day to set who works. This is the official roster.":isAdm()?"Tap any shift to change it. Your changes apply straight away and everyone’s told.":"Tap one of your shifts to ask someone to take it, or to ask John to cancel or move it."}</p>`;
- if(!isAdm()&&!isPub)return h+`<div class="card"><div class="empty">John hasn’t published ${MN[m]} ${y} yet.</div></div>`;
+ h+=`<p class="hint">${editMode?(isMgr()?"Tap any day to set who works. Your changes go to John to approve.":"Tap any day to set who works. This is the official roster."):isMgr()?"Tap any shift to ask for a change. Swaps of your own shift go to the other person. Anything else goes to John.":isAdm()?"Tap any shift to change it. Your changes apply straight away and everyone’s told.":"Tap one of your shifts to ask someone to take it, or to ask John to cancel or move it."}</p>`;
+ if(!isPriv()&&!isPub)return h+`<div class="card"><div class="empty">John hasn’t published ${MN[m]} ${y} yet.</div></div>`;
  if(!has&&!editMode)return h+`<div class="card"><div class="empty">No shifts for ${MN[m]} ${y} yet.${isAdm()?"<br>Tap “Edit month” to add them.":"<br>John will add them soon."}</div></div>`;
  h+=`<div class="w"><table class="${editMode?"ed":""}"><thead><tr><th>Date</th><th>Urban Haze</th><th>Cannabi.ZA</th></tr></thead><tbody>`;
  dates.forEach((ds,j)=>{const d=parse(ds),dow=d.getDay();
@@ -425,29 +430,32 @@ function vRoster(){
  return h+"</tbody></table></div>"}
 
 /* ----- request flow (bottom sheet, step 1: what; step 2: reason) ----- */
-function openShift(ds,v,who){if(ds<TODAY)return;if(!isAdm()&&who!==me.id)return;flow={ds,v,who};drawFlow();openOv()}
-function drawFlow(){const {ds,v,who,t,to}=flow,d=G(ds),on=working(ds),o=v==="u"?"c":"u",self=who===me.id;
- if(!t){$("sh").innerHTML=`<h2>${lab(ds).toUpperCase()} · ${V[v].toUpperCase()}</h2><p class="hint">${self?"Your shift.":esc(nm(who))+"’s shift."} ${isAdm()?"Changes apply straight away.":"Who should take it? They get asked and say yes or no."}</p>`+
-  SEL.filter(k=>k!==who).map(k=>on.has(k)?`<button class="o" disabled>${esc(P[k].n)} — already working</button>`:pending().some(q=>q.day===ds&&q.to_id===k)?`<button class="o" disabled>${esc(P[k].n)} — already asked for this day</button>`:`<button class="o" data-fl="pick" data-t="swap" data-to="${esc(k)}">${esc(P[k].n)} — off, ${isAdm()?"give them the shift":"ask them"}</button>`).join("")+
+function openShift(ds,v,who){if(ds<TODAY)return;if(!isPriv()&&who!==me.id)return;flow={ds,v,who};drawFlow();openOv()}
+function drawFlow(){const {ds,v,who,t,to}=flow,d=G(ds),on=working(ds),o=v==="u"?"c":"u",self=who===me.id,viaJohn=isMgr()&&!self;
+ if(!t){$("sh").innerHTML=`<h2>${lab(ds).toUpperCase()} · ${V[v].toUpperCase()}</h2><p class="hint">${self?"Your shift.":esc(nm(who))+"’s shift."} ${isAdm()?"Changes apply straight away.":viaJohn?"Anything you change on someone else’s shift goes to John to approve.":"Who should take it? They get asked and say yes or no."}</p>`+
+  SEL.filter(k=>k!==who).map(k=>on.has(k)?`<button class="o" disabled>${esc(P[k].n)} — already working</button>`:pending().some(q=>q.day===ds&&q.to_id===k)?`<button class="o" disabled>${esc(P[k].n)} — already asked for this day</button>`:`<button class="o" data-fl="pick" data-t="swap" data-to="${esc(k)}">${esc(P[k].n)} — off, ${isAdm()?"give them the shift":viaJohn?"ask John to give it to them":"ask them"}</button>`).join("")+
   `<div class="gt">${isAdm()?"Other changes":"John has to approve these"}</div><button class="o" data-fl="pick" data-t="cancel">Cancel ${self?"my":"this"} shift, no replacement</button>`+(d["x"+o]?"":`<button class="o" data-fl="pick" data-t="move" data-to="${o}">Move to ${V[o]}</button>`)+`<button class="o" data-fl="close">Close</button>`;return}
  const what=t==="swap"?`${esc(nm(to))} takes ${self?"your":esc(nm(who))+"’s"} ${V[v]} shift`:t==="cancel"?`${self?"Your":esc(nm(who))+"’s"} ${V[v]} shift is cancelled, no replacement`:`${self?"You move":esc(nm(who))+" moves"} from ${V[v]} to ${V[to]}`;
- const goes=isAdm()?"This applies straight away.":t==="swap"?`${esc(nm(to))} gets asked and has to say yes.`:"John gets asked and has to approve it.";
+ const goes=isAdm()?"This applies straight away.":t==="swap"&&!viaJohn?`${esc(nm(to))} gets asked and has to say yes.`:"John gets asked and has to approve it.";
  $("sh").innerHTML=`<h2>${lab(ds).toUpperCase()}</h2><div class="sum">${what}</div><p class="hint">${goes}</p><label class="lb">Reason${isAdm()?" (optional)":""}<textarea class="fld" id="why" rows="3" maxlength="300" placeholder="${isAdm()?"e.g. Hardus is off sick":"e.g. Family thing that evening"}"></textarea></label><div id="ferr" class="ferr"></div><div style="display:flex;gap:8px;margin-top:6px"><button class="btn pri" style="flex:1;width:auto" data-fl="send">${isAdm()?"Make the change":"Send request"}</button><button class="btn" style="flex:1" data-fl="back">Back</button></div>`;
  setTimeout(()=>{const w=$("why");if(w)w.focus()},50)}
 async function sendFlow(){const {ds,v,who,t,to}=flow,why=($("why").value||"").trim();
  if(!isAdm()&&why.length<3){$("ferr").textContent="Please give a reason.";return}
  await guard(async()=>{
-  const r={type:t,day:ds,v,from_id:who,to_id:t==="cancel"?null:to,by_id:me.id,reason:why};
+  const r={type:t,day:ds,v,from_id:who,to_id:t==="cancel"?null:to,by_id:me.id,reason:why,needs_john:isMgr()&&who!==me.id};
   if(isAdm()){const res=await applyChange(r);if(res!==true){toast("Couldn’t: "+res,"bad");return}
    const row=await api.addRequest({...r,status:"approved",decided_by:me.id,decided_at:new Date().toISOString(),reply:""});
    await notify([who,t==="swap"?to:null],`John changed ${lab(ds)}: ${desc(row)}${why?" ("+why+")":""}`);closeOv();await loadAll();render();toast("Done ✓ Everyone involved is told");return}
   if(pending().some(q=>q.day===ds&&q.v===v&&q.from_id===who)){toast("There’s already a request for this shift","bad");return}
   const row=await api.addRequest(r);
   await notify([approverOf(row),who!==me.id?who:null],`${me.name} asked: ${desc(row)} on ${lab(ds)}. Reason: ${why}`);
-  closeOv();await loadAll();render();toast(t==="swap"?`Sent to ${nm(to)} ✓`:"Sent to John ✓")})}
+  closeOv();await loadAll();render();toast(t==="swap"&&!r.needs_john?`Sent to ${nm(to)} ✓`:"Sent to John ✓")})}
 
 /* apply a change to the roster after checking it's still valid (fresh from the server) */
-async function applyChange(r){if(r.day<TODAY)return"that day has passed";
+async function applyChange(r){
+ if(r.type==="publish"){const x=r.extra||{};await api.upsertMonth(x.ym,!!x.on);await api.addLog(me.id,`${x.on?"Published":"Hid"} ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} (asked by ${nm(r.by_id)})`);if(x.on)await notify(ACTIVE,`The ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} roster is out. Check your shifts.`);return true}
+ if(r.type==="roster"){const x=r.extra||{},rows=(x.rows||[]).filter(q=>q.ds>=TODAY);if(!rows.length)return"those days have passed";await writeDays(rows,`${x.label} (asked by ${nm(r.by_id)})`);return true}
+ if(r.day<TODAY)return"that day has passed";
  const fresh=await api.getDay(r.day),d=fresh?{u:fresh.u||[],c:fresh.c||[],ou:fresh.ou||[],oc:fresh.oc||[],xu:!!fresh.xu,xc:!!fresh.xc}:blank();
  if(!d[r.v].includes(r.from_id))return"the shift changed since the request";
  const on=new Set([...d.u,...d.c]);
@@ -458,7 +466,7 @@ async function applyChange(r){if(r.day<TODAY)return"that day has passed";
  await api.upsertDays([row]);return true}
 
 /* ----- requests tab ----- */
-const reqHead=r=>`<b>${lab(r.day)}</b> · ${esc(desc(r))}`;
+const reqHead=r=>isShiftReq(r)?`<b>${lab(r.day)}</b> · ${esc(desc(r))}${r.needs_john?" · needs John":""}`:`<b>${esc(desc(r))}</b>`+(r.type==="roster"&&r.extra&&r.extra.rows?`<div class="hint" style="margin:6px 0 0">${r.extra.rows.slice(0,6).map(q=>`${lab(q.ds)}: UH ${q.xu?"closed":q.u.map(nm).join(" + ")||"nobody"} · CZ ${q.xc?"closed":q.c.map(nm).join(" + ")||"nobody"}`).join("<br>")}${r.extra.rows.length>6?`<br>…and ${r.extra.rows.length-6} more days`:""}</div>`:"");
 const reqMeta=r=>`<div class="rq">${r.reason?`<div><span>Reason</span> ${esc(r.reason)}</div>`:""}${r.reply?`<div><span>${r.status==="void"?"Note":"Answer"}</span> ${esc(r.reply)}</div>`:""}</div>`;
 function reqCard(r){const dec=canDecide(r),ans=answering&&answering.id===r.id?answering:null;
  let h=`<div class="row">${reqHead(r)}<br><i>Asked by ${esc(nm(r.by_id))} · ${tm(r.created_at)}</i>${reqMeta(r)}<div style="margin-top:8px">`;
@@ -470,7 +478,7 @@ function vReq(){const p=pending().filter(involves).sort((a,b)=>a.created_at<b.cr
  const forMe=p.filter(canDecide),rest=p.filter(r=>!canDecide(r));
  const done=reqs.filter(r=>r.status!=="pending"&&involves(r)).slice(0,10);
  let h=`<div class="card"><h2>${isAdm()?"WAITING FOR YOU":"ASKED OF YOU"}</h2>${forMe.length?forMe.map(reqCard).join(""):`<div class="empty">Nothing waiting for you.</div>`}</div>`;
- h+=`<div class="card"><h2>${isAdm()?"WAITING FOR STAFF":"YOUR REQUESTS"}</h2>${rest.length?rest.map(reqCard).join(""):`<div class="empty">${isAdm()?"Nothing pending between staff.":"Nothing pending. Tap one of your shifts on the roster to ask for a change."}</div>`}</div>`;
+ h+=`<div class="card"><h2>${isAdm()?"WAITING FOR STAFF":isMgr()?"EVERYONE ELSE’S REQUESTS":"YOUR REQUESTS"}</h2>${rest.length?rest.map(reqCard).join(""):`<div class="empty">${isPriv()?"Nothing else pending.":"Nothing pending. Tap one of your shifts on the roster to ask for a change."}</div>`}</div>`;
  if(done.length)h+=`<div class="card"><h2>RECENTLY DECIDED</h2>${done.map(logReq).join("")}</div>`;
  return h}
 async function answer(id,ok){const r=reqs.find(x=>x.id===id);if(!r)return;const note=(($("ansr")||{}).value||"").trim();
@@ -494,34 +502,40 @@ function vLog(){const items=[...reqs.map(r=>({t:r.created_at,h:logReq(r)})),...l
  return `<div class="card"><h2>EVERYTHING THAT CHANGED</h2><p class="hint">Every request, answer and roster change, newest first.</p>${items.length?items.map(x=>x.h).join(""):'<div class="empty">Nothing yet.</div>'}</div>`}
 
 /* ----- staff (John) ----- */
-function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a);
- const row=s=>{const a=acc[s.id],op=openPerson===s.id,p=P[s.id];
-  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":"Active"}${a&&a.reset?" · waiting for new password":""}</i></div><span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span></div>`;
+function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a),A=isAdm();
+ const row=s=>{const a=acc[s.id],op=openPerson===s.id&&A,p=P[s.id];
+  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i></div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
   if(op)h+=`<div class="pp"><label class="lb">Name<input class="fld" id="rn_${esc(s.id)}" value="${esc(s.name)}"></label><button class="btn sm" data-a="rename" data-id="${esc(s.id)}">Save name</button>`+
    (s.role==="admin"?`<p class="hint">Change your own password under Account at the top.</p>`:
    (a?`<button class="btn sm" data-a="reset" data-id="${esc(s.id)}"${a.reset?" disabled":""}>${a.reset?"Reset sent":"Reset password"}</button><button class="btn sm" data-a="unlink" data-id="${esc(s.id)}">Remove login</button>`:"")+
-   (s.status==="left"?`<button class="btn sm" data-a="restore" data-id="${esc(s.id)}">Bring back</button>`:`<button class="btn sm" data-a="left" data-id="${esc(s.id)}">Mark as left</button>`)+
-   `<p class="hint" style="margin-top:8px">${a?"Reset password: next time they sign in with their email, they choose a new one. Remove login: they can sign up again with a different email.":"They can sign up by choosing their name on the sign-up screen."}${s.status!=="left"?" Mark as left: they lose access, but past shifts stay.":""}</p>`)+`</div>`;
+   (s.status==="left"?`<button class="btn sm" data-a="restore" data-id="${esc(s.id)}">Bring back</button>`:`<button class="btn sm" data-a="mgr" data-id="${esc(s.id)}">${s.role==="manager"?"Remove manager":"Make manager"}</button><button class="btn sm" data-a="left" data-id="${esc(s.id)}">Mark as left</button>`)+
+   `<p class="hint" style="margin-top:8px">${a?"Reset password: next time they sign in with their email, they choose a new one. Remove login: they can sign up again with a different email.":"They can sign up by choosing their name on the sign-up screen."}${s.status!=="left"?" Manager: sees everything you see, and any change they make waits for your OK. Mark as left: they lose access, but past shifts stay.":""}</p>`)+`</div>`;
   return h};
  const act=people.filter(s=>s.status==="active"),lf=people.filter(s=>s.status==="left");
+ if(!A)return `<p class="hint" style="padding:0 4px">View only. Only John can change the team.</p><div class="card" style="padding:4px 14px">${act.map(row).join("")}</div>`+(lf.length?`<h2 style="margin:16px 4px 10px">FORMER STAFF</h2><div class="card" style="padding:4px 14px">${lf.map(row).join("")}</div>`:"");
  return `<div class="card"><h2>ADD SOMEONE</h2><div style="display:flex;gap:8px"><input class="fld" id="newp" placeholder="Name" style="margin:0"><button class="btn sm pri" style="width:auto;margin:0" data-a="addp">Add</button></div><p class="hint" style="margin-top:8px">They then sign up themselves by picking their name.</p></div>`+
   `<div class="card" style="padding:4px 14px">${act.map(row).join("")}</div>`+(lf.length?`<h2 style="margin:16px 4px 10px">FORMER STAFF</h2><div class="card" style="padding:4px 14px">${lf.map(row).join("")}</div>`:"")+
   `<p class="hint" style="padding:0 4px">You see everyone’s email. Passwords are scrambled, so nobody (not even you) can see them.</p>`}
 
 /* ----- John: build the month ----- */
 function openEditor(ds){if(ds<TODAY)return;const d=G(ds);ed={ds,u:[...d.u],c:[...d.c],xu:!!d.xu,xc:!!d.xc};drawEditor();openOv()}
-function drawEditor(){$("sh").innerHTML=`<h2>${lab(ed.ds).toUpperCase()}</h2><p class="hint">Set who works. This becomes the official roster for the day.</p>`+
+function drawEditor(){$("sh").innerHTML=`<h2>${lab(ed.ds).toUpperCase()}</h2><p class="hint">${isMgr()?"Set who works. John approves it before it changes.":"Set who works. This becomes the official roster for the day."}</p>`+
  ["u","c"].map(v=>{const o=v==="u"?"c":"u",cl=ed["x"+v];return `<div class="gt">${V[v]}</div><button class="o${cl?" on":""}" data-ea="cl" data-v="${v}">${cl?"✓ Closed":"Mark as closed"}</button>`+(cl?"":`<div class="pk">`+[...new Set([...ACTIVE,...ed.u,...ed.c])].filter(k=>P[k]).map(k=>`<button class="pb${ed[v].includes(k)?" on":""}"${ed[o].includes(k)?" disabled":""} data-ea="tog" data-v="${v}" data-k="${esc(k)}">${esc(P[k].n)}${SM[k].status==="left"?" (left)":""}</button>`).join("")+"</div>")}).join("")+
- `<div style="display:flex;gap:8px;margin-top:14px"><button class="btn pri" style="flex:1;width:auto" data-ea="save">Save day</button><button class="btn" style="flex:1" data-ea="close">Cancel</button></div>`}
-async function saveDays(rows,label){await guard(async()=>{
+ `<div style="display:flex;gap:8px;margin-top:14px"><button class="btn pri" style="flex:1;width:auto" data-ea="save">${isMgr()?"Send to John":"Save day"}</button><button class="btn" style="flex:1" data-ea="close">Cancel</button></div>`}
+async function writeDays(rows,label){
  const out=rows.map(r=>({day:r.ds,u:r.xu?[]:r.u,c:r.xc?[]:r.c,ou:r.xu?[]:r.u,oc:r.xc?[]:r.c,xu:!!r.xu,xc:!!r.xc}));
  await api.upsertDays(out);await api.addLog(me.id,label);
  const changedFor=new Set();rows.forEach(r=>{const o=G(r.ds),was=new Set([...o.u,...o.c]),now=new Set([...(r.xu?[]:r.u),...(r.xc?[]:r.c)]);if(months[r.ds.slice(0,7)])[...was,...now].forEach(k=>{if(was.has(k)!==now.has(k))changedFor.add(k)})});
- if(changedFor.size)await notify([...changedFor],rows.length===1?`John changed the roster for ${lab(rows[0].ds)}`:`John updated the roster (${rows.length} days)`);
+ if(changedFor.size)await notify([...changedFor],rows.length===1?`The roster changed for ${lab(rows[0].ds)}`:`The roster was updated (${rows.length} days)`)}
+async function saveDays(rows,label){await guard(async()=>{
+ if(isMgr()){const clean=rows.map(r=>({ds:r.ds,u:r.xu?[]:[...r.u],c:r.xc?[]:[...r.c],xu:!!r.xu,xc:!!r.xc})).sort((a,b)=>a.ds<b.ds?-1:1);
+  const row=await api.addRequest({type:"roster",day:clean[clean.length-1].ds,v:"u",from_id:me.id,to_id:null,by_id:me.id,reason:"",needs_john:true,extra:{label,rows:clean}});
+  await notify(["admin"],`${me.name} asked for a roster change: ${label}`);closeOv();await loadAll();render();toast("Sent to John to approve ✓");return}
+ await writeDays(rows,label);
  closeOv();await loadAll();render();toast(rows.length>1?`${rows.length} days saved ✓`:"Day saved ✓")})}
 function fillMonth(){const recs=[],tmp={...days};for(const ds of monthDates(view.y,view.m)){if(ds<TODAY||filled(tmp[ds]))continue;const d=parse(ds);d.setDate(d.getDate()-7);const src=tmp[iso(d)];if(!filled(src))continue;const r={ds,u:[...src.ou],c:[...src.oc],xu:src.xu,xc:src.xc};recs.push(r);tmp[ds]={u:r.u,c:r.c,ou:r.u,oc:r.c,xu:r.xu,xc:r.xc}}
  if(!recs.length){toast("Nothing to fill. Every day already has shifts, or last week is empty.");return}
- $("sh").innerHTML=`<h2>FILL ${MN[view.m].toUpperCase()}</h2><p class="hint">This copies the week before onto <b style="color:var(--gold2)">${recs.length} empty day${recs.length===1?"":"s"}</b> (${lab(recs[0].ds)} to ${lab(recs[recs.length-1].ds)}). Days that already have shifts aren’t touched.</p><div style="display:flex;gap:8px"><button class="btn pri" style="flex:1;width:auto" data-a="fillgo">Fill ${recs.length} day${recs.length===1?"":"s"}</button><button class="btn" style="flex:1" data-fl="close">Cancel</button></div>`;imp={rows:recs,label:`Filled ${recs.length} days in ${MN[view.m]} ${view.y} from the week before`};openOv()}
+ $("sh").innerHTML=`<h2>FILL ${MN[view.m].toUpperCase()}</h2><p class="hint">This copies the week before onto <b style="color:var(--gold2)">${recs.length} empty day${recs.length===1?"":"s"}</b> (${lab(recs[0].ds)} to ${lab(recs[recs.length-1].ds)}). Days that already have shifts aren’t touched.</p><div style="display:flex;gap:8px"><button class="btn pri" style="flex:1;width:auto" data-a="fillgo">${isMgr()?"Send to John":"Fill "+recs.length+" day"+(recs.length===1?"":"s")}</button><button class="btn" style="flex:1" data-fl="close">Cancel</button></div>`;imp={rows:recs,label:`Filled ${recs.length} days in ${MN[view.m]} ${view.y} from the week before`};openOv()}
 
 /* CSV import (Date, Urban Haze, Cannabi.ZA; names joined with +) */
 function csvParse(t){t=t.replace(/^﻿/,"");const f=t.split(/\r?\n/)[0],d=(f.match(/;/g)||[]).length>(f.match(/,/g)||[]).length?";":",",rows=[];let r=[],c="",q=false;
@@ -560,7 +574,7 @@ function parseImport(text){const rows=csvParse(text),errs=[],out={};
 function showImport(){const n=imp.rows.length,e=imp.errs;imp.label=`Imported ${n} day${n===1?"":"s"} from a CSV file`;
  $("sh").innerHTML=`<h2>IMPORT SHIFTS</h2><p class="hint">${n?`<b style="color:var(--gold2)">${n} day${n===1?"":"s"}</b> ready (${lab(imp.rows[0].ds)} to ${lab(imp.rows[n-1].ds)}).`:"Nothing to import."} ${e.length?`${e.length} problem${e.length===1?"":"s"} found, those rows are skipped:`:""}</p>`+
  (e.length?`<div class="errl">${e.slice(0,8).map(x=>`<div>${esc(x)}</div>`).join("")}${e.length>8?`<div>…and ${e.length-8} more</div>`:""}</div>`:"")+
- `<p class="hint">This sets those days in the official roster. Days that aren’t in the file stay as they are. Columns: Date, Urban Haze, Cannabi.ZA. Put two people as Hardus+Levi, or write Closed.</p><div style="display:flex;gap:8px"><button class="btn pri" style="flex:1;width:auto" data-a="fillgo"${n?"":" disabled"}>Import ${n} day${n===1?"":"s"}</button><button class="btn" style="flex:1" data-fl="close">Cancel</button></div>`;openOv()}
+ `<p class="hint">This sets those days in the official roster. Days that aren’t in the file stay as they are. Columns: Date, Urban Haze, Cannabi.ZA. Put two people as Hardus+Levi, or write Closed.</p><div style="display:flex;gap:8px"><button class="btn pri" style="flex:1;width:auto" data-a="fillgo"${n?"":" disabled"}>${isMgr()?"Send to John":"Import "+n+" day"+(n===1?"":"s")}</button><button class="btn" style="flex:1" data-fl="close">Cancel</button></div>`;openOv()}
 function saveFile(name,text,mime){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
 function csvOut(){const rows=[["Date","Urban Haze","Cannabi.ZA"]];monthDates(view.y,view.m).forEach(ds=>{const d=G(ds),f=v=>d["x"+v]?"Closed":d[v].map(nm).join("+");rows.push([ds,f("u"),f("c")])});
  saveFile("urban-haze-roster-"+ymk(view.y,view.m)+".csv","﻿"+rows.map(r=>r.map(x=>`"${x}"`).join(",")).join("\r\n"),"text/csv")}
@@ -586,7 +600,7 @@ document.addEventListener("click",async e=>{
  if(e.target.id==="ov"){closeOv();return}
  const chipEl=e.target.closest(".c[data-d]");
  if(chipEl&&!chipEl.disabled&&!editMode){openShift(chipEl.dataset.d,chipEl.dataset.v,chipEl.dataset.k);return}
- const tr=e.target.closest("tr[data-date]");if(tr&&editMode&&isAdm()){openEditor(tr.dataset.date);return}
+ const tr=e.target.closest("tr[data-date]");if(tr&&editMode&&isPriv()){openEditor(tr.dataset.date);return}
  const a=e.target.closest("[data-a]");if(!a)return;const x=a.dataset.a,id=a.dataset.id;
  if(a.tagName==="A")e.preventDefault();
  /* auth */
@@ -607,7 +621,7 @@ document.addEventListener("click",async e=>{
  if(x==="cpgo"){const o=$("cp0").value,n=$("cp1").value;if(n.length<6){$("cperr").textContent="New password needs at least 6 characters.";return}
   await guard(async()=>{try{await api.rpc("change_password",{p_token:token,p_old:o,p_new:n});closeOv();toast("Password changed ✓")}catch(er){$("cperr").textContent=errMsg(er)}});return}
  /* roster */
- if(x==="mv"){if(a.disabled)return;if(isAdm())view=addM(view,+a.dataset.d);else{const l=pubList(),i=l.indexOf(ymk(view.y,view.m))+ +a.dataset.d;if(l[i])view=fromYm(l[i])}animNext=true;render();return}
+ if(x==="mv"){if(a.disabled)return;if(isPriv())view=addM(view,+a.dataset.d);else{const l=pubList(),i=l.indexOf(ymk(view.y,view.m))+ +a.dataset.d;if(l[i])view=fromYm(l[i])}animNext=true;render();return}
  if(x==="gm"){view=fromYm(a.dataset.ym);animNext=true;render();return}
  if(x==="today"){view=defaultView();goToday=true;render();return}
  if(x==="mine"){mineOnly=a.checked;render();return}
@@ -617,10 +631,14 @@ document.addEventListener("click",async e=>{
  if(x==="anscx"){answering=null;render();return}
  if(x==="ansgo")return answer(id,answering&&answering.ok);
  if(x==="wd")return withdraw(id);
- if(!isAdm())return;
- /* John only */
+ if(!isPriv())return;
+ /* John + manager. Manager changes become requests; account and people changes are John only */
+ if(["rename","addp","reset","unlink","left","restore","mgr"].includes(x)&&!isAdm())return;
+ if(x==="mgr"){const p=SM[id],to=p.role==="manager"?"staff":"manager";await guard(async()=>{await api.upsertPerson({id,role:to});await api.addLog(me.id,to==="manager"?`Made ${p.name} a manager`:`${p.name} is no longer a manager`);await notify([id],to==="manager"?"John made you a manager. You can now see everything and suggest roster changes for John to approve.":"You’re no longer a manager.");await loadAll();render();toast(to==="manager"?`${p.name} is now a manager ✓`:"Done")});return}
  if(x==="edit"){editMode=!editMode;render();return}
  if(x==="newm"){const l=allMonths(),n0=new Date(),last=l.length?fromYm(l[l.length-1]):addM({y:n0.getFullYear(),m:n0.getMonth()},-1);view=addM(last,1);editMode=true;animNext=true;render();toast(MN[view.m]+" "+view.y+" started as a draft");return}
+ if((x==="pub"||x==="unpub")&&isMgr()){const ym=ymk(view.y,view.m),on=x==="pub";if(pending().some(r=>r.type==="publish"&&r.extra&&r.extra.ym===ym)){toast("Already waiting for John","bad");return}
+  await guard(async()=>{const row=await api.addRequest({type:"publish",day:monthDates(view.y,view.m).slice(-1)[0],v:"u",from_id:me.id,to_id:null,by_id:me.id,reason:"",needs_john:true,extra:{ym,on}});await notify(["admin"],`${me.name} asked: ${desc(row)}`);await loadAll();render();toast("Sent to John ✓")});return}
  if(x==="pub"||x==="unpub"){const ym=ymk(view.y,view.m),on=x==="pub";await guard(async()=>{await api.upsertMonth(ym,on);await api.addLog(me.id,(on?"Published ":"Hid ")+MN[view.m]+" "+view.y+(on?" for staff":" from staff"));if(on)await notify(ACTIVE,`The ${MN[view.m]} ${view.y} roster is out. Check your shifts.`);await loadAll();render();toast(on?"Published ✓ Staff can see it now":"Hidden from staff")});return}
  if(x==="fill")return fillMonth();
  if(x==="fillgo"&&imp)return saveDays(imp.rows,imp.label);
