@@ -217,7 +217,7 @@ const isPH=ds=>phSet(+ds.slice(0,4)).has(ds);
    browser only (for trying things out).
    ===================================================================== */
 /* swap-shifts: on in the sandbox; set to true to switch it on for everyone */
-const TRADE_LIVE=false;
+const TRADE_LIVE=true;
 const TK=()=>DEMO?"uh_sbx_token":"uh_token";
 let DEMO=/[?&](demo|sandbox)\b/.test(location.search)||!!window.__MOCK__;try{if(sessionStorage.getItem("uh_practice"))DEMO=true}catch(e){}
 function errMsg(e){const m=(e&&(e.message||e.error_description||e.msg))||String(e||"Something went wrong");return m.replace(/^.*?ERROR:\s*/,"")}
