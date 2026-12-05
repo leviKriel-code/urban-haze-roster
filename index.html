@@ -162,6 +162,8 @@ textarea.fld{resize:vertical;min-height:70px;font-family:Inter,sans-serif;line-h
 body.busy{cursor:progress}body.busy .btn.pri{opacity:.6;pointer-events:none}
 @media (max-width:370px){.brand{font-size:12.5px;letter-spacing:.1em}.brand small{letter-spacing:.2em}.hm{height:28px}}
 #sbx{position:sticky;top:0;z-index:30;background:linear-gradient(135deg,#d9b878,#a8823f);color:#140f00;font:600 12px Inter,sans-serif;padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between}#sbx b{letter-spacing:.14em}#sbx .sbr{display:flex;gap:12px;align-items:center}#sbx select{font:600 12px Inter,sans-serif;background:#140f00;color:#e8d3a0;border:0;border-radius:8px;padding:4px 6px;margin-left:4px}#sbx a{color:#140f00;text-decoration:underline}
+.c.open{background:transparent!important;color:var(--gold2)!important;border:1.5px dashed var(--gold)!important;font-weight:600}
+.pls{margin-top:4px}.pl{display:flex;justify-content:space-between;gap:10px;padding:6px 0;font-size:14px;border-bottom:1px dashed var(--ln)}.pl:last-child{border:0}.pl span{color:var(--mut)}.pl.b{font-weight:700}.pl.b span{color:var(--tx)}.pl.g b{color:var(--gold2);font-family:Cinzel,Georgia,serif;font-size:17px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head><body><div class="bg" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -218,6 +220,8 @@ const isPH=ds=>phSet(+ds.slice(0,4)).has(ds);
    ===================================================================== */
 /* swap-shifts: on in the sandbox; set to true to switch it on for everyone */
 const TRADE_LIVE=true;
+/* open shifts, Me tab (pay, calendar, days off, availability): on in the sandbox; set to true for everyone */
+const NEW_LIVE=false;const newOn=()=>DEMO||NEW_LIVE;
 const TK=()=>DEMO?"uh_sbx_token":"uh_token";
 let DEMO=/[?&](demo|sandbox)\b/.test(location.search)||!!window.__MOCK__;try{if(sessionStorage.getItem("uh_practice"))DEMO=true}catch(e){}
 function errMsg(e){const m=(e&&(e.message||e.error_description||e.msg))||String(e||"Something went wrong");return m.replace(/^.*?ERROR:\s*/,"")}
@@ -334,19 +338,19 @@ function defaultView(){const n=new Date(),cur=ymk(n.getFullYear(),n.getMonth());
 
 /* request helpers */
 const pending=()=>reqs.filter(r=>r.status==="pending");
-const isShiftReq=r=>["swap","trade","cancel","move"].includes(r.type);
-const pendKeys=()=>new Set(pending().filter(isShiftReq).map(r=>r.day+r.v+r.from_id));
+const isShiftReq=r=>["swap","trade","cancel","move","open"].includes(r.type);
+const pendKeys=()=>new Set(pending().filter(r=>isShiftReq(r)&&r.type!=="open").map(r=>r.day+r.v+r.from_id));
 const approverOf=r=>(r.type==="swap"||r.type==="trade")&&!r.needs_john?r.to_id:"admin";
 const canDecide=r=>r.status==="pending"&&me&&(isAdm()||((r.type==="swap"||r.type==="trade")&&!r.needs_john&&r.to_id===me.id));
 const canWithdraw=r=>r.status==="pending"&&me&&r.by_id===me.id;
-const involves=r=>me&&(isPriv()||r.by_id===me.id||r.from_id===me.id||r.to_id===me.id);
-const desc=r=>r.type==="trade"?((r.extra||{}).back?`Trade: ${nm(r.to_id)} takes ${nm(r.from_id)}’s ${V[r.v]} shift, ${nm(r.from_id)} takes ${nm(r.to_id)}’s ${V[r.extra.back.v]} shift on ${lab(r.extra.back.day)}`:`Trade: ${nm(r.from_id)} wants ${nm(r.to_id)} to take this ${V[r.v]} shift, for one of ${nm(r.to_id)}’s`):r.type==="roster"?((r.extra||{}).label||"Roster change"):r.type==="publish"?`${(r.extra||{}).on?"Publish":"Hide"} ${MN[fromYm((r.extra||{}).ym||"2026-01").m]} ${fromYm((r.extra||{}).ym||"2026-01").y} ${(r.extra||{}).on?"for":"from"} staff`:r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
-const waitOn=r=>(r.type==="swap"||r.type==="trade")&&!r.needs_john?"Waiting for "+nm(r.to_id):"Waiting for John";
+const involves=r=>me&&(isPriv()||r.type==="open"||r.by_id===me.id||r.from_id===me.id||r.to_id===me.id);
+const desc=r=>r.type==="dayoff"?`${nm(r.from_id)} asks for the day off`:r.type==="open"?(r.status==="approved"&&r.to_id?`${nm(r.to_id)} picked up the open ${V[r.v]} shift (was ${nm(r.from_id)}’s)`:`Open shift at ${V[r.v]} (was ${nm(r.from_id)}’s)`):r.type==="trade"?((r.extra||{}).back?`Trade: ${nm(r.to_id)} takes ${nm(r.from_id)}’s ${V[r.v]} shift, ${nm(r.from_id)} takes ${nm(r.to_id)}’s ${V[r.extra.back.v]} shift on ${lab(r.extra.back.day)}`:`Trade: ${nm(r.from_id)} wants ${nm(r.to_id)} to take this ${V[r.v]} shift, for one of ${nm(r.to_id)}’s`):r.type==="roster"?((r.extra||{}).label||"Roster change"):r.type==="publish"?`${(r.extra||{}).on?"Publish":"Hide"} ${MN[fromYm((r.extra||{}).ym||"2026-01").m]} ${fromYm((r.extra||{}).ym||"2026-01").y} ${(r.extra||{}).on?"for":"from"} staff`:r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
+const waitOn=r=>r.type==="open"?"Open: anyone off that day can take it":(r.type==="swap"||r.type==="trade")&&!r.needs_john?"Waiting for "+nm(r.to_id):"Waiting for John";
 const ST={pending:"pending",approved:"approved",declined:"declined",withdrawn:"withdrawn",void:"couldn’t apply"};
 
 /* ===== UI BITS ===== */
 const ic=d=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const IC={roster:ic('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>'),req:ic('<path d="M7 7h11l-3-3M17 17H6l3 3"/>'),staff:ic('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5.5a3 3 0 010 5.6M18 14.8c1.8.6 3 2.2 3 5.2"/>'),log:ic('<path d="M5 6h14M5 12h14M5 18h9"/>')};
+const IC={me:ic('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>'),roster:ic('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>'),req:ic('<path d="M7 7h11l-3-3M17 17H6l3 3"/>'),staff:ic('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5M16 5.5a3 3 0 010 5.6M18 14.8c1.8.6 3 2.2 3 5.2"/>'),log:ic('<path d="M5 6h14M5 12h14M5 18h9"/>')};
 let tt;function toast(m,t){const e=$("toast");e.textContent=m;e.className="on"+(t==="bad"?" bad":"");try{navigator.vibrate&&navigator.vibrate(t==="bad"?[20,40,20]:12)}catch(x){}clearTimeout(tt);tt=setTimeout(()=>{e.className=""},3000)}
 const openOv=()=>{$("ov").style.display="flex"};
 const closeOv=()=>{ed=null;flow=null;imp=null;$("ov").style.display="none"};
@@ -390,26 +394,46 @@ function render(){if(!me)return;sbxBar();
  const un=notes.filter(n=>!n.read).length;
  $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>${un?`<span class="bdg">${un}</span>`:""}</button><div><b>${esc(me.name)}${isAdm()?'<span class="rb">ADMIN</span>':isMgr()?'<span class="rb">MANAGER</span>':""}</b><a href="#" data-a="menu" style="color:var(--gold)">Account</a></div></div>`;
  const n=pending().filter(canDecide).length;
- const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
+ const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isAdm()||!newOn()?[]:[["me","Me"]]),...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
  if(!T.some(t=>t[0]===tab))tab="roster";
  $("tabs").innerHTML=T.map(([k,t])=>`<button data-a="tab" data-k="${k}" class="${tab===k?"on":""}">${IC[k]}<span>${t}</span></button>`).join("");
- $("view").innerHTML=tab==="roster"?vRoster():tab==="req"?vReq():tab==="staff"?vStaff():vLog();
+ $("view").innerHTML=tab==="roster"?vRoster():tab==="req"?vReq():tab==="me"?vMe():tab==="staff"?vStaff():vLog();
  if(animNext){const v=$("view");v.classList.remove("in");void v.offsetWidth;v.classList.add("in");animNext=false}
  const on=document.querySelector("#strip .on"),st=$("strip");if(on&&st)st.scrollLeft=on.offsetLeft-st.clientWidth/2+on.clientWidth/2;
  if(goToday&&tab==="roster"){goToday=false;const t=document.querySelector("tr.today");if(t)setTimeout(()=>t.scrollIntoView({block:"center"}),30)}}
 
 /* ----- roster ----- */
+const DAY_RATE=500;const money=n=>"R"+Math.round(n).toLocaleString("en-ZA");
+const DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const plusMonth=ds=>{const d=parse(ds);const t=new Date(d.getFullYear(),d.getMonth()+1,d.getDate());if(t.getDate()!==d.getDate())t.setDate(0);return iso(t)};
+const dayOffOk=(k,ds)=>reqs.some(r=>r.type==="dayoff"&&r.status==="approved"&&r.from_id===k&&r.day===ds);
+const cantWork=(k,ds)=>((SM[k]&&SM[k].unavail)||[]).includes(parse(ds).getDay());
+const clash=(k,ds)=>dayOffOk(k,ds)?"day off":cantWork(k,ds)?"can’t work "+DOW[parse(ds).getDay()]+"s":"";
+function shiftStats(k,ym){const o=fromYm(ym),ds=monthDates(o.y,o.m).filter(d=>{const x=days[d];return x&&(x.u.includes(k)||x.c.includes(k))});const done=ds.filter(d=>d<TODAY).length;return{total:ds.length,done,left:ds.length-done}}
+const daysUntil=ds=>Math.round((parse(ds)-parse(TODAY))/864e5);
+const openShifts=()=>pending().filter(r=>r.type==="open"&&r.day>=TODAY).sort((a,b)=>a.day<b.day?-1:1);
+const canTake=r=>me&&!isAdm()&&!working(r.day).has(me.id)&&(months[r.day.slice(0,7)]||isPriv());
+const appLink=()=>location.origin+location.pathname;
+const waText=r=>`Hi all 👋 There’s an open shift on ${lab(r.day)} at ${V[r.v]}. First one to take it in the roster app gets it: ${appLink()}`;
+const waBtn=r=>`<a class="btn sm pri" style="width:auto;text-decoration:none;display:inline-block" href="https://wa.me/?text=${encodeURIComponent(waText(r))}" target="_blank" rel="noopener">Send to WhatsApp group</a>`;
 function nextCard(){
- if(isAdm()){const n=pending().filter(canDecide).length;return n?`<div class="next" data-a="tab" data-k="req" style="cursor:pointer"><div class="nl">NEEDS YOU</div><div class="nd">${n} request${n===1?"":"s"} waiting ›</div><div class="ns">Tap to approve or decline</div></div>`:""}
+ const op=openShifts();
+ if(isAdm()&&op.length)return op.map(r=>{const u=daysUntil(r.day);return`<div class="next" style="${u<=1?"border-color:var(--bad)":""}"><div class="nl">${u<=1?"OPEN SHIFT · STILL NOT TAKEN":"OPEN SHIFT · REMIND THE GROUP"}</div><div class="nd">${lab(r.day)} · ${V[r.v]}</div><div class="ns">${u<=1?"It’s "+(u===0?"today":"tomorrow")+". Make a plan: tap the open shift on the roster to give it to someone.":"Nobody’s taken it yet. Send the group a reminder."}</div><div style="margin-top:10px">${u<=1?"":waBtn(r)}<button class="btn sm" data-a="wd" data-id="${r.id}">Close it</button></div></div>`}).join("")+nextAdmin();
+ if(isAdm())return nextAdmin();
+ const mine=op.filter(canTake);if(mine.length&&!pending().some(canDecide))return mine.slice(0,2).map(r=>`<div class="next" data-open="${r.id}" style="cursor:pointer"><div class="nl">OPEN SHIFT · UP FOR GRABS</div><div class="nd">${lab(r.day)} · ${V[r.v]} ›</div><div class="ns">First to take it gets it</div></div>`).join("");
+ return nextStaff()}
+function nextAdmin(){const n=pending().filter(canDecide).length;return n?`<div class="next" data-a="tab" data-k="req" style="cursor:pointer"><div class="nl">NEEDS YOU</div><div class="nd">${n} request${n===1?"":"s"} waiting ›</div><div class="ns">Tap to approve or decline</div></div>`:""}
+function nextStaff(){
  const ask=pending().filter(canDecide).length;if(ask)return`<div class="next" data-a="tab" data-k="req" style="cursor:pointer"><div class="nl">SOMEONE ASKED YOU</div><div class="nd">${ask} shift request${ask===1?"":"s"} ›</div><div class="ns">Tap to answer yes or no</div></div>`;
  const k=me.id,ds=Object.keys(days).filter(d=>d>=TODAY&&months[d.slice(0,7)]&&(days[d].u.includes(k)||days[d].c.includes(k))).sort()[0];
  if(!ds)return`<div class="next"><div class="nl">YOUR NEXT SHIFT</div><div class="nd">Nothing scheduled yet</div><div class="ns">You’ll see it here once John adds more shifts</div></div>`;
  const df=Math.round((parse(ds)-parse(TODAY))/864e5),rel=df===0?"Today":df===1?"Tomorrow":"In "+df+" days";
  return`<div class="next"><div class="nl">YOUR NEXT SHIFT</div><div class="nd">${lab(ds)}</div><div class="ns">${days[ds].u.includes(k)?V.u:V.c} · ${rel}</div></div>`}
-const chip=(k,ds,v,pend)=>{const d=G(ds),ch=!(v==="u"?d.ou:d.oc).includes(k),pd=pend.has(ds+v+k),p=P[k]||{n:k,bg:"#333",fg:"#ddd"},mine=me&&k===me.id,lock=ds<TODAY||pd||(!isPriv()&&!mine);
- return `<button${lock?" disabled":""} class="c${ch?" ch":""}${mine?" me":""}" data-d="${ds}" data-v="${v}" data-k="${esc(k)}" style="background:${p.bg};color:${p.fg}">${esc(p.n)}${pd?" ⏳":""}</button>`};
+const chip=(k,ds,v,pend)=>{const cw=isPriv()&&ds>=TODAY?clash(k,ds):"";const d=G(ds),ch=!(v==="u"?d.ou:d.oc).includes(k),pd=pend.has(ds+v+k),p=P[k]||{n:k,bg:"#333",fg:"#ddd"},mine=me&&k===me.id,lock=ds<TODAY||pd||(!isPriv()&&!mine);
+ return `<button${lock?" disabled":""} class="c${ch?" ch":""}${mine?" me":""}" data-d="${ds}" data-v="${v}" data-k="${esc(k)}" style="background:${p.bg};color:${p.fg}">${esc(p.n)}${pd?" ⏳":""}${cw?` <span title="${cw}">⚠</span>`:""}</button>`};
 const cell=(ds,v,pend)=>{const d=G(ds);if(d["x"+v])return'<div class="cl">Closed</div>';const o=v==="u"?d.ou:d.oc;
- const h=d[v].map(k=>chip(k,ds,v,pend)).join("")+o.filter(k=>!d[v].includes(k)&&P[k]).map(k=>`<span class="c rm" style="background:${P[k].bg};color:${P[k].fg}">${esc(P[k].n)}</span>`).join("");return h||'<div class="cl">–</div>'};
+ const h=d[v].map(k=>chip(k,ds,v,pend)).join("")+o.filter(k=>!d[v].includes(k)&&P[k]).map(k=>`<span class="c rm" style="background:${P[k].bg};color:${P[k].fg}">${esc(P[k].n)}</span>`).join("");const op=openShifts().filter(r=>r.day===ds&&r.v===v).map(r=>`<button class="c open" data-open="${r.id}"${(isAdm()||canTake(r))&&ds>=TODAY?"":" disabled"}>Open shift${canTake(r)?" · take it":""}</button>`).join("");
+ return (h+op)||'<div class="cl">–</div>'};
 function vRoster(){
  const pend=pendKeys(),y=view.y,m=view.m,ym=ymk(y,m),dates=monthDates(y,m),has=dates.some(ds=>filled(days[ds])),isPub=!!months[ym],l=pubList();
  const cnt={};ACTIVE.forEach(k=>cnt[k]=0);dates.forEach(ds=>{const d=G(ds);d.u.concat(d.c).forEach(k=>{if(k in cnt)cnt[k]++})});
@@ -460,6 +484,7 @@ async function sendFlow(){const {ds,v,who,t,to}=flow,why=($("why").value||"").tr
 async function applyChange(r){
  if(r.type==="publish"){const x=r.extra||{};await api.upsertMonth(x.ym,!!x.on);await api.addLog(me.id,`${x.on?"Published":"Hid"} ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} (asked by ${nm(r.by_id)})`);if(x.on)await notify(ACTIVE,`The ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} roster is out. Check your shifts.`);return true}
  if(r.type==="roster"){const x=r.extra||{},rows=(x.rows||[]).filter(q=>q.ds>=TODAY);if(!rows.length)return"those days have passed";await writeDays(rows,`${x.label} (asked by ${nm(r.by_id)})`);return true}
+ if(r.type==="dayoff"){await api.addLog(me.id,`Approved a day off for ${nm(r.from_id)} on ${lab(r.day)}`);if(working(r.day).has(r.from_id))setTimeout(()=>toast(`${nm(r.from_id)} is still rostered on ${lab(r.day)}. Change it in Edit month.`,"bad"),400);return true}
  if(r.type==="trade"){const b=(r.extra||{}).back;if(!b)return"no shift was picked to trade";if(r.day<TODAY||b.day<TODAY)return"one of those days has passed";
   const g=async ds=>{const f=await api.getDay(ds);return f?{u:f.u||[],c:f.c||[],ou:f.ou||[],oc:f.oc||[],xu:!!f.xu,xc:!!f.xc}:blank()};const d1=await g(r.day),d2=await g(b.day);
   if(!d1[r.v].includes(r.from_id))return nm(r.from_id)+"’s shift changed since the request";if([...d1.u,...d1.c].includes(r.to_id))return nm(r.to_id)+" is already working "+lab(r.day);
@@ -476,15 +501,53 @@ async function applyChange(r){
  if(r.type==="swap"){a[ix]=r.to_id;row[r.v]=a}else{a.splice(ix,1);row[r.v]=a;if(r.type==="move")row[r.to_id]=[...d[r.to_id],r.from_id]}
  await api.upsertDays([row]);return true}
 
+/* ----- me: shifts, pay, calendar, days off, availability ----- */
+function vMe(){const k=me.id,n=new Date(),cur=ymk(n.getFullYear(),n.getMonth()),nx=ymk(addM(fromYm(cur),1).y,addM(fromYm(cur),1).m);
+ const card=ym=>{const o=fromYm(ym),st=shiftStats(k,ym);return`<div class="card"><h2>${MN[o.m].toUpperCase()} ${o.y}</h2><div class="pls">`+
+  `<div class="pl"><span>Shifts this month</span><b>${st.total}</b></div><div class="pl"><span>Done so far</span><b>${st.done}</b></div><div class="pl"><span>Still to come</span><b>${st.left}</b></div>`+
+  `<div class="pl"><span>Earned so far (${money(DAY_RATE)} a day)</span><b>${money(st.done*DAY_RATE)}</b></div><div class="pl b g"><span>Pay for the month</span><b>${money(st.total*DAY_RATE)}</b></div></div></div>`};
+ let h=card(cur)+(months[nx]?card(nx):"");
+ h+=`<div class="card"><h2>MY CALENDAR</h2><p class="hint">Adds all your upcoming shifts to your phone’s calendar. Your phone then reminds you at 7pm the night before each shift.</p><button class="btn pri" data-a="ics">Add my shifts to my calendar</button><p class="hint" style="margin-top:8px">Do this again after the roster changes or a new month comes out.</p></div>`;
+ const mine=reqs.filter(r=>r.type==="dayoff"&&r.from_id===k).sort((a,b)=>a.day<b.day?1:-1).slice(0,8),mn=plusMonth(TODAY);
+ h+=`<div class="card"><h2>ASK FOR A DAY OFF</h2><p class="hint">Ask at least a month ahead so John can plan around it. The earliest you can ask for right now is ${lab(mn)}.</p><label class="lb">Date<input class="fld" type="date" id="do_d" min="${mn}" value="${mn}"></label><label class="lb">Reason<textarea class="fld" id="do_r" rows="2" maxlength="300" placeholder="e.g. Family wedding"></textarea></label><div class="ferr" id="do_e"></div><button class="btn pri" data-a="dayoff">Ask John</button>`+
+  (mine.length?`<div style="margin-top:12px">`+mine.map(r=>`<div class="row"><b>${lab(r.day)}</b> <span class="st-${r.status==="approved"?"approved":r.status==="pending"?"pending":"declined"}">${ST[r.status]||r.status}</span>${r.reply?`<br><i>${esc(r.reply)}</i>`:""}${canWithdraw(r)?`<div style="margin-top:6px"><button class="btn sm" data-a="wd" data-id="${r.id}">Withdraw</button></div>`:""}</div>`).join("")+`</div>`:"")+`</div>`;
+ const un=(me.unavail||[]);
+ h+=`<div class="card"><h2>DAYS I CAN’T WORK</h2><p class="hint">Tick any weekdays you can never work. John sees this when he builds the roster.</p><div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 10px">${[1,2,3,4,5,6,0].map(d=>`<label class="chk"><input type="checkbox" data-uw="${d}"${un.includes(d)?" checked":""}> ${DOW[d]}</label>`).join("")}</div><button class="btn sm pri" style="width:auto" data-a="unsave">Save</button></div>`;
+ return h}
+function makeIcs(){const k=me.id,ds=Object.keys(days).filter(d=>d>=TODAY&&months[d.slice(0,7)]&&(days[d].u.includes(k)||days[d].c.includes(k))).sort();
+ if(!ds.length){toast("No upcoming shifts to add","bad");return}
+ const f=d=>d.replace(/-/g,""),nxt=d=>{const x=parse(d);x.setDate(x.getDate()+1);return f(iso(x))},stamp=new Date().toISOString().replace(/[-:]/g,"").slice(0,15)+"Z";
+ const ev=ds.map(d=>{const v=days[d].u.includes(k)?"u":"c";return["BEGIN:VEVENT",`UID:uh-${k}-${d}@urbanhaze-roster`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${f(d)}`,`DTEND;VALUE=DATE:${nxt(d)}`,`SUMMARY:Shift · ${V[v]}`,"DESCRIPTION:From the Urban Haze roster. Check the app for changes.","TRANSP:TRANSPARENT","BEGIN:VALARM","ACTION:DISPLAY",`DESCRIPTION:Shift tomorrow at ${V[v]}`,"TRIGGER:-PT5H","END:VALARM","END:VEVENT"].join("\r\n")});
+ const ics=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Urban Haze//Roster//EN","CALSCALE:GREGORIAN","METHOD:PUBLISH","X-WR-CALNAME:Urban Haze shifts",...ev,"END:VCALENDAR"].join("\r\n");
+ saveFile("urban-haze-shifts.ics",ics,"text/calendar");toast(`${ds.length} shift${ds.length===1?"":"s"} ready. Open the file to add them.`)}
+
+/* ----- open shifts ----- */
+function showWa(r){$("sh").innerHTML=`<h2>OPEN SHIFT POSTED</h2><div class="sum">${lab(r.day)} · ${V[r.v]}</div><p class="hint">Everyone who’s off that day has been notified in the app. Let the WhatsApp group know too:</p><div class="rs" style="white-space:pre-wrap">${esc(waText(r))}</div><div style="display:flex;gap:8px;flex-wrap:wrap">${waBtn(r)}<button class="btn sm" data-fl="close">Done</button></div>`;openOv()}
+function openPickup(id){const r=openShifts().find(x=>x.id===id);if(!r)return;
+ if(isAdm()){const on=working(r.day);$("sh").innerHTML=`<h2>${lab(r.day).toUpperCase()} · ${V[r.v].toUpperCase()}</h2><p class="hint">Open shift (was ${esc(nm(r.from_id))}’s). Give it to someone now, or send the group a reminder.</p>`+SEL.filter(k=>!on.has(k)).map(k=>`<button class="o" data-a="opengive" data-id="${r.id}" data-to="${esc(k)}">${esc(P[k].n)} — off, give it to them</button>`).join("")+`<div style="margin:10px 0">${daysUntil(r.day)>=1?waBtn(r):""}</div><button class="o" data-fl="close">Close</button>`;openOv();return}
+ if(!canTake(r)){toast("You’re already working that day","bad");return}
+ $("sh").innerHTML=`<h2>OPEN SHIFT</h2><div class="sum">${lab(r.day)} · ${V[r.v]}</div><p class="hint">Take it and it’s yours straight away. John is told.</p><div style="display:flex;gap:8px"><button class="btn pri" style="flex:1;width:auto" data-a="opentake" data-id="${r.id}">Take this shift</button><button class="btn" style="flex:1" data-fl="close">Not now</button></div>`;openOv()}
+async function takeOpen(id,who){const r=reqs.find(x=>x.id===id);if(!r)return;await guard(async()=>{
+ if(r.day<TODAY){toast("That day has passed","bad");return}
+ const f=await api.getDay(r.day),d=f?{u:f.u||[],c:f.c||[],ou:f.ou||[],oc:f.oc||[],xu:!!f.xu,xc:!!f.xc}:blank();
+ if([...d.u,...d.c].includes(who)){toast(nm(who)+" is already working that day","bad");return}
+ const done=await api.decide(id,{status:"approved",to_id:who,decided_by:me.id,decided_at:new Date().toISOString()});
+ if(!done){toast("Someone already took it","bad");closeOv();await loadAll();render();return}
+ const row={day:r.day,u:[...d.u],c:[...d.c],ou:d.ou,oc:d.oc,xu:d.xu,xc:d.xc};row[r.v]=[...row[r.v],who];await api.upsertDays([row]);
+ await api.addLog(me.id,`${nm(who)} took the open ${V[r.v]} shift on ${lab(r.day)}${who!==me.id?" (given by "+me.name+")":""}`);
+ await notify(["admin",r.from_id,who],`${nm(who)} took the open shift on ${lab(r.day)} at ${V[r.v]} ✓`);
+ closeOv();await loadAll();render();toast(who===me.id?"It’s yours ✓":`Given to ${nm(who)} ✓`)})}
+
 /* ----- requests tab ----- */
-const reqHead=r=>isShiftReq(r)?`<b>${lab(r.day)}</b> · ${esc(desc(r))}${r.needs_john?" · needs John":""}`:`<b>${esc(desc(r))}</b>`+(r.type==="roster"&&r.extra&&r.extra.rows?`<div class="hint" style="margin:6px 0 0">${r.extra.rows.slice(0,6).map(q=>`${lab(q.ds)}: UH ${q.xu?"closed":q.u.map(nm).join(" + ")||"nobody"} · CZ ${q.xc?"closed":q.c.map(nm).join(" + ")||"nobody"}`).join("<br>")}${r.extra.rows.length>6?`<br>…and ${r.extra.rows.length-6} more days`:""}</div>`:"");
+const reqHead=r=>isShiftReq(r)||r.type==="dayoff"?`<b>${lab(r.day)}</b> · ${esc(desc(r))}${r.needs_john?" · needs John":""}`:`<b>${esc(desc(r))}</b>`+(r.type==="roster"&&r.extra&&r.extra.rows?`<div class="hint" style="margin:6px 0 0">${r.extra.rows.slice(0,6).map(q=>`${lab(q.ds)}: UH ${q.xu?"closed":q.u.map(nm).join(" + ")||"nobody"} · CZ ${q.xc?"closed":q.c.map(nm).join(" + ")||"nobody"}`).join("<br>")}${r.extra.rows.length>6?`<br>…and ${r.extra.rows.length-6} more days`:""}</div>`:"");
 const reqMeta=r=>`<div class="rq">${r.reason?`<div><span>Reason</span> ${esc(r.reason)}</div>`:""}${r.reply?`<div><span>${r.status==="void"?"Note":"Answer"}</span> ${esc(r.reply)}</div>`:""}</div>`;
 function reqCard(r){const dec=canDecide(r),ans=answering&&answering.id===r.id?answering:null;
  let h=`<div class="row">${reqHead(r)}<br><i>Asked by ${esc(nm(r.by_id))} · ${tm(r.created_at)}</i>${reqMeta(r)}<div style="margin-top:8px">`;
  if(ans&&ans.ok&&r.type==="trade"){const opts=tradeOptions(r.from_id,r.to_id).filter(o=>o.day!==r.day);
   h+=opts.length?`<div class="lb" style="margin-bottom:6px">Pick which of ${r.to_id===me.id?"your":esc(nm(r.to_id))+"’s"} shifts ${esc(nm(r.from_id))} covers:</div>`+opts.map((o,i)=>`<label class="chk" style="display:flex;margin:4px 0"><input type="radio" name="tb" value="${o.day}|${o.v}"${i===0?" checked":""}> ${lab(o.day)} · ${V[o.v]}</label>`).join("")+`<label class="lb">Note (optional)<textarea class="fld" id="ansr" rows="2" maxlength="300"></textarea></label><div class="ferr" id="aerr"></div><button class="btn sm pri" style="width:auto" data-a="ansgo" data-id="${r.id}">Yes, swap</button><button class="btn sm" data-a="anscx">Back</button>`
    :`<div class="ferr">${esc(nm(r.from_id))} can’t cover any of ${r.to_id===me.id?"your":esc(nm(r.to_id))+"’s"} shifts (they’re working those days). Say no, or ask them to give it away instead.</div><button class="btn sm" data-a="anscx">Back</button>`}
- else if(ans){h+=`<label class="lb">${ans.ok?"Note (optional)":"Why not? (needed)"}<textarea class="fld" id="ansr" rows="2" maxlength="300"></textarea></label><div class="ferr" id="aerr"></div><button class="btn sm pri" style="width:auto" data-a="ansgo" data-id="${r.id}">${ans.ok?"Yes, approve":"Decline"}</button><button class="btn sm" data-a="anscx">Back</button>`}
+ else if(ans){if(ans.ok&&r.type==="cancel"&&isAdm()&&newOn()){const u=daysUntil(r.day);h+=u>=2?`<label class="chk" style="display:flex;margin:2px 0 8px"><input type="checkbox" id="postopen" checked> Post it as an open shift so someone else can take it</label>`:`<div class="ferr" style="margin-bottom:6px">This is ${u<=0?"today":"tomorrow"}, too late to post as an open shift. After you approve, the day opens so you can put someone on it now.</div>`}
+  h+=`<label class="lb">${ans.ok?"Note (optional)":"Why not? (needed)"}<textarea class="fld" id="ansr" rows="2" maxlength="300"></textarea></label><div class="ferr" id="aerr"></div><button class="btn sm pri" style="width:auto" data-a="ansgo" data-id="${r.id}">${ans.ok?"Yes, approve":"Decline"}</button><button class="btn sm" data-a="anscx">Back</button>`}
  else{h+=(dec?`<button class="btn sm pri" style="width:auto" data-a="yes" data-id="${r.id}">Yes</button><button class="btn sm" data-a="no" data-id="${r.id}">No</button>`:`<span class="st-pending">${esc(waitOn(r))}</span> `)+(canWithdraw(r)?`<button class="btn sm" data-a="wd" data-id="${r.id}">Withdraw</button>`:"")}
  return h+`</div></div>`}
 let answering=null;
@@ -505,7 +568,13 @@ async function answer(id,ok){const r=reqs.find(x=>x.id===id);if(!r)return;const 
    if(!done){toast("Someone already answered this one","bad");answering=null;await loadAll();render();return}
    const res=await applyChange(r);
    if(res!==true){await api.setReq(r.id,{status:"void",reply:"Couldn’t apply: "+res});await notify([r.by_id,r.from_id],`Your request for ${lab(r.day)} couldn’t go through: ${res}`);answering=null;await loadAll();render();toast("Couldn’t apply: "+res,"bad");return}
-   await notify([r.by_id,r.from_id,(r.type==="swap"||r.type==="trade")?r.to_id:null],`${me.name} said yes: ${desc(r)} on ${lab(r.day)}${note?" ("+note+")":""}`);toast("Approved ✓ Roster updated")}
+   await notify([r.by_id,r.from_id,(r.type==="swap"||r.type==="trade")?r.to_id:null],`${me.name} said yes: ${desc(r)} on ${lab(r.day)}${note?" ("+note+")":""}`);toast("Approved ✓ Roster updated")
+   if(r.type==="cancel"&&isAdm()&&newOn()){const u=daysUntil(r.day);
+    if(u>=2&&$("postopen")&&$("postopen").checked){const o=await api.addRequest({type:"open",day:r.day,v:r.v,from_id:r.from_id,to_id:null,by_id:me.id,reason:"",needs_john:false});
+     const fresh=await api.getDay(r.day),on=new Set([...(fresh?fresh.u||[]:[]),...(fresh?fresh.c||[]:[])]);
+     await notify(ACTIVE.filter(k=>k!==r.from_id&&!on.has(k)),`Open shift: ${lab(r.day)} at ${V[r.v]}. First to take it gets it. Open the roster to grab it.`);
+     answering=null;await loadAll();render();showWa(o);return}
+    if(u<2){answering=null;await loadAll();render();tab="roster";view=fromYm(r.day.slice(0,7));editMode=true;render();openEditor(r.day);toast("Short notice: pick who covers this shift","bad");return}}}
   else{const done=await api.decide(r.id,{status:"declined",reply:note,decided_by:me.id,decided_at:new Date().toISOString()});
    if(!done){toast("Someone already answered this one","bad")}else{await notify([r.by_id,r.from_id],`${me.name} said no: ${desc(r)} on ${lab(r.day)}. ${note}`);toast("Declined")}}
   answering=null;await loadAll();render()})}
@@ -520,7 +589,7 @@ function vLog(){const items=[...reqs.map(r=>({t:r.created_at,h:logReq(r)})),...l
 /* ----- staff (John) ----- */
 function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a),A=isAdm();
  const row=s=>{const a=acc[s.id],op=openPerson===s.id&&A,p=P[s.id];
-  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i></div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
+  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i>${s.role!=="admin"&&s.status==="active"&&newOn()?(()=>{const n0=new Date(),st=shiftStats(s.id,ymk(n0.getFullYear(),n0.getMonth())),un=(s.unavail||[]);return`<div class="em" style="color:var(--mut);font-size:12px">${st.total} shifts this month · ${money(st.total*DAY_RATE)}${un.length?" · can’t work "+un.map(d=>DOW[d]).join(", "):""}</div>`})():""}</div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
   if(op)h+=`<div class="pp"><label class="lb">Name<input class="fld" id="rn_${esc(s.id)}" value="${esc(s.name)}"></label><button class="btn sm" data-a="rename" data-id="${esc(s.id)}">Save name</button>`+
    (s.role==="admin"?`<p class="hint">Change your own password under Account at the top.</p>`:
    (a?`<button class="btn sm" data-a="reset" data-id="${esc(s.id)}"${a.reset?" disabled":""}>${a.reset?"Reset sent":"Reset password"}</button><button class="btn sm" data-a="unlink" data-id="${esc(s.id)}">Remove login</button>`:"")+
@@ -536,7 +605,7 @@ function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a),A=i
 /* ----- John: build the month ----- */
 function openEditor(ds){if(ds<TODAY)return;const d=G(ds);ed={ds,u:[...d.u],c:[...d.c],xu:!!d.xu,xc:!!d.xc};drawEditor();openOv()}
 function drawEditor(){$("sh").innerHTML=`<h2>${lab(ed.ds).toUpperCase()}</h2><p class="hint">${isMgr()?"Set who works. John approves it before it changes.":"Set who works. This becomes the official roster for the day."}</p>`+
- ["u","c"].map(v=>{const o=v==="u"?"c":"u",cl=ed["x"+v];return `<div class="gt">${V[v]}</div><button class="o${cl?" on":""}" data-ea="cl" data-v="${v}">${cl?"✓ Closed":"Mark as closed"}</button>`+(cl?"":`<div class="pk">`+[...new Set([...ACTIVE,...ed.u,...ed.c])].filter(k=>P[k]).map(k=>`<button class="pb${ed[v].includes(k)?" on":""}"${ed[o].includes(k)?" disabled":""} data-ea="tog" data-v="${v}" data-k="${esc(k)}">${esc(P[k].n)}${SM[k].status==="left"?" (left)":""}</button>`).join("")+"</div>")}).join("")+
+ ["u","c"].map(v=>{const o=v==="u"?"c":"u",cl=ed["x"+v];return `<div class="gt">${V[v]}</div><button class="o${cl?" on":""}" data-ea="cl" data-v="${v}">${cl?"✓ Closed":"Mark as closed"}</button>`+(cl?"":`<div class="pk">`+[...new Set([...ACTIVE,...ed.u,...ed.c])].filter(k=>P[k]).map(k=>`<button class="pb${ed[v].includes(k)?" on":""}"${ed[o].includes(k)?" disabled":""} data-ea="tog" data-v="${v}" data-k="${esc(k)}">${esc(P[k].n)}${SM[k].status==="left"?" (left)":""}${clash(k,ed.ds)?` <small style="color:var(--bad)">· ${clash(k,ed.ds)}</small>`:""}</button>`).join("")+"</div>")}).join("")+
  `<div style="display:flex;gap:8px;margin-top:14px"><button class="btn pri" style="flex:1;width:auto" data-ea="save">${isMgr()?"Send to John":"Save day"}</button><button class="btn" style="flex:1" data-ea="close">Cancel</button></div>`}
 async function writeDays(rows,label){
  const out=rows.map(r=>({day:r.ds,u:r.xu?[]:r.u,c:r.xc?[]:r.c,ou:r.xu?[]:r.u,oc:r.xc?[]:r.c,xu:!!r.xu,xc:!!r.xc}));
@@ -614,6 +683,7 @@ document.addEventListener("click",async e=>{
  const fl=e.target.closest("[data-fl]");
  if(fl){const x=fl.dataset.fl;if(x==="close")closeOv();else if(x==="mode"){flow.mode=fl.dataset.m;drawFlow()}else if(x==="pick"){flow.t=fl.dataset.t;flow.to=fl.dataset.to;drawFlow()}else if(x==="back"){flow.t=null;drawFlow()}else if(x==="send")await sendFlow();return}
  if(e.target.id==="ov"){closeOv();return}
+ const opEl=e.target.closest("[data-open]");if(opEl&&!opEl.disabled&&!editMode){openPickup(opEl.dataset.open);return}
  const chipEl=e.target.closest(".c[data-d]");
  if(chipEl&&!chipEl.disabled&&!editMode){openShift(chipEl.dataset.d,chipEl.dataset.v,chipEl.dataset.k);return}
  const tr=e.target.closest("tr[data-date]");if(tr&&editMode&&isPriv()){openEditor(tr.dataset.date);return}
@@ -643,6 +713,14 @@ document.addEventListener("click",async e=>{
  if(x==="mine"){mineOnly=a.checked;render();return}
  if(x==="print")return printMonth();
  /* requests */
+ if(x==="opentake")return takeOpen(id,me.id);
+ if(x==="ics")return makeIcs();
+ if(x==="dayoff"){const d=$("do_d").value,why=($("do_r").value||"").trim(),mn=plusMonth(TODAY);
+  if(!d){$("do_e").textContent="Pick a date.";return}if(d<mn){$("do_e").textContent=`Days off need a month’s notice. The earliest is ${lab(mn)}.`;return}if(why.length<3){$("do_e").textContent="Please give a reason.";return}
+  if(reqs.some(r=>r.type==="dayoff"&&r.from_id===me.id&&r.day===d&&["pending","approved"].includes(r.status))){$("do_e").textContent="You’ve already asked for that day.";return}
+  await guard(async()=>{await api.addRequest({type:"dayoff",day:d,v:"u",from_id:me.id,to_id:null,by_id:me.id,reason:why,needs_john:false});await notify(["admin"],`${me.name} asked for a day off on ${lab(d)}. Reason: ${why}`);await loadAll();render();toast("Sent to John ✓")});return}
+ if(x==="unsave"){const un=[...document.querySelectorAll("[data-uw]")].filter(i=>i.checked).map(i=>+i.dataset.uw);await guard(async()=>{await api.upsertPerson({id:me.id,unavail:un});await api.addLog(me.id,un.length?`${me.name} can’t work ${un.map(d=>DOW[d]).join(", ")}`:`${me.name} can work any day`);await notify(["admin"],un.length?`${me.name} updated their availability: can’t work ${un.map(d=>DOW[d]).join(", ")}`:`${me.name} can now work any day`);await loadAll();render();toast("Saved ✓")});return}
+ if(x==="opengive"&&isAdm())return takeOpen(id,a.dataset.to);
  if(x==="yes"||x==="no"){answering={id,ok:x==="yes"};render();setTimeout(()=>{const t=$("ansr");if(t)t.focus()},30);return}
  if(x==="anscx"){answering=null;render();return}
  if(x==="ansgo")return answer(id,answering&&answering.ok);
