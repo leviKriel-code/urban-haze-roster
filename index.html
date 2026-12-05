@@ -161,6 +161,7 @@ textarea.fld{resize:vertical;min-height:70px;font-family:Inter,sans-serif;line-h
 .who .rb{display:inline-block;margin-left:6px;font:600 8.5px Inter,sans-serif;letter-spacing:.14em;color:var(--gold);border:1px solid var(--gold3);border-radius:6px;padding:2px 4px;vertical-align:2px}
 body.busy{cursor:progress}body.busy .btn.pri{opacity:.6;pointer-events:none}
 @media (max-width:370px){.brand{font-size:12.5px;letter-spacing:.1em}.brand small{letter-spacing:.2em}.hm{height:28px}}
+#sbx{position:sticky;top:0;z-index:30;background:linear-gradient(135deg,#d9b878,#a8823f);color:#140f00;font:600 12px Inter,sans-serif;padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between}#sbx b{letter-spacing:.14em}#sbx .sbr{display:flex;gap:12px;align-items:center}#sbx select{font:600 12px Inter,sans-serif;background:#140f00;color:#e8d3a0;border:0;border-radius:8px;padding:4px 6px;margin-left:4px}#sbx a{color:#140f00;text-decoration:underline}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head><body><div class="bg" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -215,7 +216,8 @@ const isPH=ds=>phSet(+ds.slice(0,4)).has(ds);
    BACKEND. Supabase when configured; ?demo runs an offline copy in this
    browser only (for trying things out).
    ===================================================================== */
-let DEMO=/[?&]demo\b/.test(location.search)||!!window.__MOCK__;try{if(sessionStorage.getItem("uh_practice"))DEMO=true}catch(e){}
+const TK=()=>DEMO?"uh_sbx_token":"uh_token";
+let DEMO=/[?&](demo|sandbox)\b/.test(location.search)||!!window.__MOCK__;try{if(sessionStorage.getItem("uh_practice"))DEMO=true}catch(e){}
 function errMsg(e){const m=(e&&(e.message||e.error_description||e.msg))||String(e||"Something went wrong");return m.replace(/^.*?ERROR:\s*/,"")}
 
 function supabaseBackend(){
@@ -247,14 +249,18 @@ function supabaseBackend(){
   subscribe(cb){try{sb.channel("roster").on("postgres_changes",{event:"*",schema:"public"},p=>cb(p.table)).subscribe()}catch(e){}}
  }}
 
-function mockBackend(){
+function mockBackend(seed){
  /* Same rules as the SQL functions, kept in this browser. */
  const K="uh_live_demo";let S;try{S=JSON.parse(localStorage.getItem(K))}catch(e){}
+ if(!S&&seed){S={people:seed.people,days:seed.days,months:seed.months,requests:(seed.requests||[]).filter(r=>r.status==="pending"),log:[],notes:[],accounts:[],sessions:[],seq:1,copiedAt:new Date().toISOString()}}
  if(!S){const UH="HL H PH PM PL LH PL H H PL LM PH PL HM H L PL LM PH LH PM P H LH HM PM PL LM H P PL HM LH PL PM L H LH HM LM PH PL H P PH PM LM LH LH H P PL HM X LH PL H H PL PM".split(" "),CZ="JPLLHPHLPHPLHLPPHHLPHLLPPLHHPLHLPHHPLPPPLHLHLLHPPPLHLXPHLPHL".split("");
   S={people:[["admin","John","admin","active",0,0],["H","Hardus","staff","active",0,1],["L","Levi","staff","active",1,2],["P","Pieter","staff","active",2,3],["M","Michael","staff","active",3,4],["J","Jason","staff","left",4,5]].map(([id,name,role,status,color,sort])=>({id,name,role,status,color,sort})),
    days:UH.map((u,i)=>{const a=u==="X"?[]:[...u],b=CZ[i]==="X"?[]:[CZ[i]];return{day:iso(new Date(2026,10,2+i)),u:a,c:b,ou:[...a],oc:[...b],xu:u==="X",xc:CZ[i]==="X"}}),
    months:[{ym:"2026-11",published:true},{ym:"2026-12",published:true}],requests:[],log:[],notes:[],accounts:[],sessions:[],seq:1}}
- const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
+ const hashS=p=>"h$"+btoa(unescape(encodeURIComponent("salt:"+p)));
+ /* sandbox: everyone gets a login with password "sandbox", no sign-up needed */
+ S.people.filter(p=>p.status==="active").forEach(p=>{if(!S.accounts.some(a=>a.person_id===p.id))S.accounts.push({person_id:p.id,email:(p.id+"@sandbox").toLowerCase(),pw:hashS("sandbox"),reset:false,created_at:new Date().toISOString()})});
+ const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};save();
  const subs=[];const changed=t=>{save();subs.forEach(f=>setTimeout(()=>f(t),5))};
  const cl=x=>JSON.parse(JSON.stringify(x));const nowI=()=>new Date().toISOString();
  const hash=p=>"h$"+btoa(unescape(encodeURIComponent("salt:"+p)));
@@ -352,10 +358,10 @@ function drawAuth(msg){const L=$("lc"),T=`<div class="seg"><button class="${auth
   L.innerHTML=T+(adminDone?"":`<div class="rs">John signs up first, then everyone else can.</div>`)+`<label class="lb">Who are you?<select class="fld" id="su_p"><option value="">Choose your name</option>${opts}</select></label><input class="fld" id="su_e" type="email" placeholder="Your email" autocomplete="email"><input class="fld" id="su_p1" type="password" placeholder="Password (6+ characters)" autocomplete="new-password"><input class="fld" id="su_p2" type="password" placeholder="Type it again" autocomplete="new-password"><div id="err">${esc(msg||"")}</div><button class="btn pri" data-a="signup">CREATE ACCOUNT</button><p class="hint" style="text-align:center;margin-top:12px">Name not there? Ask John to add you.</p>`;return}
  L.innerHTML=T+`<input class="fld" id="em" type="email" placeholder="Email" autocomplete="username"><input class="fld" id="pw" type="password" placeholder="Password" autocomplete="current-password"><div id="err">${esc(msg||"")}</div><button class="btn pri" id="go" data-a="signin">SIGN IN</button><div style="text-align:center;margin-top:14px"><a href="#" data-a="forgot" style="color:var(--gold);font-size:13px">Forgot password?</a></div>`}
 const authErr=m=>{const e=$("err");if(e)e.textContent=m};
-async function startSession(res){token=res.token;try{localStorage.setItem("uh_token",token)}catch(e){}await enter(res.person_id)}
+async function startSession(res){token=res.token;try{localStorage.setItem(TK(),token)}catch(e){}await enter(res.person_id)}
 async function enter(pid){await loadAll(pid);me=SM[pid];if(!me||me.status!=="active"){await signOut();return}
  $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast()}
-async function signOut(){try{if(token)await api.rpc("sign_out",{p_token:token})}catch(e){}token=null;me=null;accounts=null;editMode=false;openPerson=null;try{localStorage.removeItem("uh_token")}catch(e){}closeOv();authMode="in";showAuth("in")}
+async function signOut(){try{if(token)await api.rpc("sign_out",{p_token:token})}catch(e){}token=null;me=null;accounts=null;editMode=false;openPerson=null;try{localStorage.removeItem(TK())}catch(e){}closeOv();authMode="in";showAuth("in")}
 
 /* ===== DATA ===== */
 async function loadAll(pid){const d=await api.loadAll(pid||(me&&me.id));
@@ -370,7 +376,11 @@ async function expirePast(){const old=pending().filter(r=>r.day<TODAY);for(const
 async function notify(ids,text){const rows=[...new Set(ids)].filter(i=>i&&me&&i!==me.id&&SM[i]).map(to_id=>({to_id,text}));if(rows.length)await api.addNotes(rows)}
 
 /* ===== RENDER ===== */
-function render(){if(!me)return;
+function sbxBar(){let b=$("sbx");if(!DEMO){if(b)b.remove();return}
+ if(!b){b=document.createElement("div");b.id="sbx";document.querySelector("#app header").after(b)}
+ const st=api&&api._state,when=st&&st.copiedAt?"copied "+tm(st.copiedAt):"practice data";
+ b.innerHTML=`<div><b>SANDBOX</b> · not the real roster · ${when}</div><div class="sbr"><label>View as <select id="sbxwho">${people.filter(p=>p.status==="active").map(p=>`<option value="${esc(p.id)}"${me&&me.id===p.id?" selected":""}>${esc(p.name)}${p.role==="admin"?" (admin)":""}</option>`).join("")}</select></label><a href="#" data-a="demoreset">Fresh copy</a></div>`}
+function render(){if(!me)return;sbxBar();
  const un=notes.filter(n=>!n.read).length;
  $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>${un?`<span class="bdg">${un}</span>`:""}</button><div><b>${esc(me.name)}${isAdm()?'<span class="rb">ADMIN</span>':""}</b><a href="#" data-a="menu" style="color:var(--gold)">Account</a></div></div>`;
  const n=pending().filter(canDecide).length;
@@ -634,20 +644,26 @@ setInterval(()=>{if(me&&!document.hidden)refreshSoon("all")},60000);
 
 /* ===== START ===== */
 async function start(){
- if(DEMO)api=mockBackend();
+ if(DEMO){let seed=null,has=false;try{has=!!localStorage.getItem("uh_live_demo")}catch(e){}
+  if(!has&&SUPABASE_URL&&SUPABASE_ANON_KEY&&window.supabase){$("lc").innerHTML=`<div class="hint" style="text-align:center">Copying the live roster into your sandbox…</div>`;try{seed=await supabaseBackend().loadAll(null)}catch(e){seed=null}}
+  api=mockBackend(seed)}
  else if(!SUPABASE_URL||!SUPABASE_ANON_KEY){$("lc").innerHTML=`<div class="rs"><b>Almost there.</b><br>Open this file in a text editor and paste your Supabase Project URL and anon key into the two lines at the top of the script. </div><button class="btn pri" data-a="practice">TRY IT IN PRACTICE MODE</button><p class="hint" style="text-align:center;margin-top:10px">Practice mode keeps everything on this phone only.</p>`;$("login").style.display="";return}
  else if(!window.supabase){$("lc").innerHTML=`<div class="rs">Couldn’t load. Check your internet connection and refresh.</div>`;return}
  else api=supabaseBackend();
  if(DEMO)$("demo").innerHTML=`<b>Practice mode.</b> Everything stays on this device. <a href="#" data-a="demoreset" style="color:var(--gold)">Start over</a>`;
  api.subscribe(t=>refreshSoon(t));
- let t0=null;try{t0=localStorage.getItem("uh_token")}catch(e){}
+ let t0=null;try{t0=localStorage.getItem(TK())}catch(e){}
+ if(DEMO&&!t0){try{const r=await api.rpc("sign_in",{p_email:"admin@sandbox",p_pw:"sandbox"});if(r&&r.token){await startSession(r);return}}catch(e){}}
  if(t0){const timer=setTimeout(()=>{$("lc").innerHTML=`<div class="rs">Still connecting… If this doesn’t go away, check your internet and refresh.</div>`},10000);
   try{const r=await api.rpc("check_session",{p_token:t0});clearTimeout(timer);if(r&&r.person_id){token=t0;await enter(r.person_id);return}}catch(e){clearTimeout(timer)}
-  try{localStorage.removeItem("uh_token")}catch(e){}}
+  try{localStorage.removeItem(TK())}catch(e){}}
  showAuth("in")}
 start();
 document.addEventListener("click",e=>{const p=e.target.closest("[data-a=practice]");if(p){try{sessionStorage.setItem("uh_practice","1")}catch(x){}DEMO=true;start();return}
- const a=e.target.closest("[data-a=demoreset]");if(a){e.preventDefault();try{localStorage.removeItem("uh_live_demo");localStorage.removeItem("uh_token")}catch(x){}location.reload()}});
+ const a=e.target.closest("[data-a=demoreset]");if(a&&DEMO){e.preventDefault();try{localStorage.removeItem("uh_live_demo");localStorage.removeItem("uh_sbx_token")}catch(x){}location.reload()}});
+
+document.addEventListener("change",async e=>{if(e.target.id!=="sbxwho"||!DEMO)return;const pid=e.target.value;
+ await guard(async()=>{try{await api.rpc("sign_out",{p_token:token})}catch(x){}closeOv();editMode=false;openPerson=null;answering=null;await startSession(await api.rpc("sign_in",{p_email:(pid+"@sandbox").toLowerCase(),p_pw:"sandbox"}));toast("Now viewing as "+nm(pid))})});
 
 </script>
 </body></html>
