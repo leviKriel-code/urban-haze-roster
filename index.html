@@ -375,8 +375,11 @@ function drawAuth(msg){const L=$("lc"),T=`<div class="seg"><button class="${auth
  if(authMode==="up"){const adminDone=people.some(p=>p.role==="admin"&&claimed.includes(p.id));
   const opts=people.filter(p=>p.status==="active"&&!claimed.includes(p.id)).map(p=>`<option value="${esc(p.id)}"${!adminDone&&p.role!=="admin"?" disabled":""}>${esc(p.name)}${!adminDone&&p.role!=="admin"?" (after John)":""}</option>`).join("");
   L.innerHTML=T+(adminDone?"":`<div class="rs">John signs up first, then everyone else can.</div>`)+`<label class="lb">Who are you?<select class="fld" id="su_p"><option value="">Choose your name</option>${opts}</select></label><input class="fld" id="su_e" type="email" placeholder="Your email" autocomplete="email"><input class="fld" id="su_p1" type="password" placeholder="Password (6+ characters)" autocomplete="new-password"><input class="fld" id="su_p2" type="password" placeholder="Type it again" autocomplete="new-password"><div id="err">${esc(msg||"")}</div><button class="btn pri" data-a="signup">CREATE ACCOUNT</button><p class="hint" style="text-align:center;margin-top:12px">Name not there? Ask John to add you.</p>`;return}
- L.innerHTML=T+`<input class="fld" id="em" type="email" placeholder="Email" autocomplete="username"><input class="fld" id="pw" type="password" placeholder="Password" autocomplete="current-password"><div id="err">${esc(msg||"")}</div><button class="btn pri" id="go" data-a="signin">SIGN IN</button><div style="text-align:center;margin-top:14px"><a href="#" data-a="forgot" style="color:var(--gold);font-size:13px">Forgot password?</a></div>`}
+ L.innerHTML=T+`<form id="lform" method="post" action="#" autocomplete="on"><input class="fld" id="em" type="email" name="email" placeholder="Email" autocomplete="username" value="${esc(lsGet("uh_last_email")||"")}"><input class="fld" id="pw" type="password" name="password" placeholder="Password" autocomplete="current-password"><div id="err">${esc(msg||"")}</div><button class="btn pri" id="go" type="submit" data-a="signin">SIGN IN</button></form><div style="text-align:center;margin-top:14px"><a href="#" data-a="forgot" style="color:var(--gold);font-size:13px">Forgot password?</a></div>`}
 const authErr=m=>{const e=$("err");if(e)e.textContent=m};
+async function doSignin(){const em=$("em").value.trim(),pw=$("pw").value;if(!em){authErr("Enter your email.");return}
+ await guard(async()=>{try{const r=await api.rpc("sign_in",{p_email:em,p_pw:pw});if(r&&r.reset){resetEmail=em;authMode="reset";drawAuth();return}lsSet("uh_last_email",em);await startSession(r)}catch(er){authErr(errMsg(er))}})}
+document.addEventListener("submit",e=>{if(e.target.id==="lform"){e.preventDefault();doSignin()}});
 async function startSession(res){token=res.token;try{localStorage.setItem(TK(),token)}catch(e){}await enter(res.person_id)}
 async function enter(pid){await loadAll(pid);me=SM[pid];if(!me||me.status!=="active"){await signOut();return}
  $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast();pushSync();loadMyDet();if(!DEMO&&!updSeen())setTimeout(()=>{if(me&&$("ov").style.display!=="flex")showUpdate()},700)}
@@ -793,8 +796,7 @@ document.addEventListener("click",async e=>{
  /* auth */
  if(x==="am"){authMode=a.dataset.m;return showAuth(authMode)}
  if(x==="forgot"){authErr("Ask John to reset your password in the app. Then come back here, type your email and tap Sign in. You’ll be asked for a new password.");return}
- if(x==="signin"){const em=$("em").value.trim(),pw=$("pw").value;if(!em){authErr("Enter your email.");return}
-  await guard(async()=>{try{const r=await api.rpc("sign_in",{p_email:em,p_pw:pw});if(r&&r.reset){resetEmail=em;authMode="reset";drawAuth();return}await startSession(r)}catch(er){authErr(errMsg(er))}});return}
+ if(x==="signin")return;
  if(x==="setpw"){const a1=$("np1").value,a2=$("np2").value;if(a1.length<6){authErr("Password needs at least 6 characters.");return}if(a1!==a2){authErr("The two passwords don’t match.");return}
   await guard(async()=>{try{await startSession(await api.rpc("set_new_password",{p_email:resetEmail,p_pw:a1}))}catch(er){authErr(errMsg(er))}});return}
  if(x==="signup"){const p=$("su_p").value,em=$("su_e").value.trim(),a1=$("su_p1").value,a2=$("su_p2").value;
