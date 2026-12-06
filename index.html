@@ -300,6 +300,12 @@ function mockBackend(seed){
   save_details({p_token,p_person,p_data}){const me=detCan(p_token,p_person);S.details=S.details||{};const d={};DET_KEYS.forEach(k=>{const v=String((p_data||{})[k]||"").trim();if(v)d[k]=v.slice(0,300)});S.details[p_person]={data:d,updated_at:nowI(),updated_by:me};log(me,me===p_person?pname(me)+" updated their payroll details":pname(me)+" updated "+pname(p_person)+"’s payroll details");changed("log");return null},
   list_details({p_token}){priv(p_token);return S.people.map(p=>{const d=((S.details||{})[p.id]||{}).data||{};return{person_id:p.id,filled:DET_REQ.filter(k=>d[k]).length,need:DET_REQ.length,updated_at:((S.details||{})[p.id]||{}).updated_at||null}})},
   my_details_status({p_token}){const s=S.sessions.find(x=>x.token===p_token);if(!s)fail("Please sign in again.");const d=((S.details||{})[s.person_id]||{}).data||{};return{filled:DET_REQ.filter(k=>d[k]).length,need:DET_REQ.length}},
+  post_announcement({p_token,p_text}){priv(p_token);const me=S.sessions.find(x=>x.token===p_token).person_id,t=String(p_text||"").trim();if(!t)fail("Write something first.");S.ann=S.ann||[];S.ann.push({id:S.seq++,text:t.slice(0,1000),by_id:me,at:nowI(),active:true});
+   S.people.filter(p=>p.status==="active"&&p.id!==me).forEach(p=>S.notes.push({id:S.seq++,at:nowI(),read:false,to_id:p.id,text:"📣 "+pname(me)+": "+t.slice(0,400)}));log(me,pname(me)+" posted an announcement");changed("all");return null},
+  remove_announcement({p_token,p_id}){priv(p_token);const a=(S.ann||[]).find(x=>x.id===p_id);if(a)a.active=false;changed("all");return null},
+  read_announcement({p_token,p_id}){const s=S.sessions.find(x=>x.token===p_token);if(!s)fail("Please sign in again.");S.annr=S.annr||[];if(!S.annr.some(r=>r.ann_id===p_id&&r.person_id===s.person_id))S.annr.push({ann_id:p_id,person_id:s.person_id});changed("all");return null},
+  get_setting({p_token,p_k}){priv(p_token);return (S.settings||{})[p_k]||null},
+  save_setting({p_token,p_k,p_v}){priv(p_token);S.settings=S.settings||{};S.settings[p_k]=p_v;return null},
   list_accounts({p_token}){priv(p_token);return S.accounts.map(a=>({person_id:a.person_id,email:a.email,reset:a.reset,created_at:a.created_at}))},
   admin_reset({p_token,p_person}){const me=admin(p_token);if(p_person===me)fail("Use Change password for your own account.");if((S.people.find(x=>x.id===p_person)||{}).role==="admin"&&(S.people.find(x=>x.id===me)||{}).role!=="admin")fail("Only John can change John’s login.");const a=S.accounts.find(x=>x.person_id===p_person);if(!a)fail("They haven’t signed up yet.");
    a.reset=true;S.sessions=S.sessions.filter(x=>x.person_id!==p_person);log(me,"Reset the password for "+pname(p_person));changed("log");return null},
@@ -308,7 +314,7 @@ function mockBackend(seed){
  return{
   _state:S,
   rpc:async(f,a)=>{await sleep(15);if(!R[f])fail("Unknown function "+f);return cl(R[f](a||{}))},
-  async loadAll(meId){await sleep(10);return cl({people:S.people.slice().sort((a,b)=>a.sort-b.sort),days:S.days,months:S.months,requests:S.requests.slice().sort((a,b)=>a.created_at<b.created_at?1:-1),log:S.log.slice().sort((a,b)=>b.id-a.id).slice(0,400),notes:S.notes.filter(n=>n.to_id===meId).sort((a,b)=>b.id-a.id).slice(0,60)})},
+  async loadAll(meId){await sleep(10);S.ann=S.ann||[];return cl({ann:S.ann.filter(a=>a.active).map(a=>({...a,read_by:(S.annr||[]).filter(r=>r.ann_id===a.id).map(r=>r.person_id)})).sort((a,b)=>a.at<b.at?1:-1),people:S.people.slice().sort((a,b)=>a.sort-b.sort),days:S.days,months:S.months,requests:S.requests.slice().sort((a,b)=>a.created_at<b.created_at?1:-1),log:S.log.slice().sort((a,b)=>b.id-a.id).slice(0,400),notes:S.notes.filter(n=>n.to_id===meId).sort((a,b)=>b.id-a.id).slice(0,60)})},
   people:async()=>cl(S.people.slice().sort((a,b)=>a.sort-b.sort)),
   getDay:async ds=>cl(S.days.find(d=>d.day===ds)||null),
   async upsertDays(rows){rows.forEach(r=>{const i=S.days.findIndex(d=>d.day===r.day);const v={...(i>=0?S.days[i]:{u:[],c:[],ou:[],oc:[],xu:false,xc:false}),...cl(r),updated_at:nowI()};if(i>=0)S.days[i]=v;else S.days.push(v)});changed("days")},
@@ -328,7 +334,7 @@ function mockBackend(seed){
 let api=null;
 
 /* ===== STATE ===== */
-let me=null,token=null,people=[],P={},SM={},ACTIVE=[],SEL=[],days={},months={},reqs=[],logs=[],notes=[],accounts=null;
+let anns=[],me=null,token=null,people=[],P={},SM={},ACTIVE=[],SEL=[],days={},months={},reqs=[],logs=[],notes=[],accounts=null;
 let tab="roster",view=null,mineOnly=false,editMode=false,ed=null,goToday=true,animNext=false,flow=null,imp=null,openPerson=null,authMode="in",resetEmail=null,busy=false;
 const isOwner=()=>!!me&&me.role==="admin";
 /* managers have the same access as John */
@@ -388,7 +394,7 @@ async function signOut(){try{const ep=await pushEndpoint();if(ep&&token)await ap
 /* ===== DATA ===== */
 async function loadAll(pid){const d=await api.loadAll(pid||(me&&me.id));
  people=d.people;buildP();days={};d.days.forEach(r=>{days[r.day]={u:r.u||[],c:r.c||[],ou:r.ou||[],oc:r.oc||[],xu:!!r.xu,xc:!!r.xc}});
- months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes}
+ months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes;anns=d.ann||[]}
 async function loadAccounts(){if(!isPriv())return;try{accounts=await api.rpc("list_accounts",{p_token:token});if(tab==="staff")render()}catch(e){accounts=null}try{detList={};(await api.rpc("list_details",{p_token:token})).forEach(d=>detList[d.person_id]=d);if(tab==="staff")render()}catch(e){detList=null}}
 async function loadMyDet(){try{myDet=await api.rpc("my_details_status",{p_token:token});render()}catch(e){myDet=null}}
 let rt;function refreshSoon(t){clearTimeout(rt);rt=setTimeout(async()=>{if(!me)return;try{TODAY=iso(new Date());await loadAll();const f=SM[me.id];if(!f||f.status!=="active"){await signOut();return}me=f;if(typing()){laterRender=true;return}if(!$("ov").style.display||$("ov").style.display==="none")render();else softRender();if(t==="all"||t==="accounts")loadAccounts()}catch(e){}},350)}
@@ -453,9 +459,9 @@ function vRoster(){
  const i=l.indexOf(ym),prevOff=!isPriv()&&i<=0,nextOff=!isPriv()&&(i<0||i>=l.length-1);
  const am=isPriv()?allMonths():l.slice();if(!am.includes(ym)&&isPriv()){am.push(ym);am.sort()}
  const chips=am.map(s=>{const o=fromYm(s);return `<button data-a="gm" data-ym="${s}" class="${s===ym?"on":""}${months[s]?"":" dr"}">${M[o.m]}<small>${months[s]?o.y:"draft"}</small></button>`}).join("");
- let h=nextCard()+setupCard()+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
+ let h=nextCard()+annCards()+setupCard()+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
  const mw=pending().filter(r=>!isShiftReq(r)).length;if(isMgr()&&mw)h+=`<div class="card" data-a="tab" data-k="req" style="cursor:pointer"><b>${mw} roster change${mw===1?"":"s"}</b> from you waiting for John ›</div>`;
- h+=`<div class="tb"><button class="btn sm" data-a="today">Today</button><button class="btn sm" data-a="print">Print</button>`+(isPriv()?`<button class="btn sm${editMode?" pri":""}" style="${editMode?"width:auto":""}" data-a="edit">${editMode?"✓ Done editing":"✎ Edit month"}</button><button class="btn sm" data-a="newm">＋ New month</button>`+(editMode?(isPub?`<button class="btn sm" data-a="unpub">${isMgr()?"Ask John to hide from staff":"Hide from staff"}</button>`:"")+`<button class="btn sm" data-a="fill">Fill empty days from the week before</button><button class="btn sm" data-a="impb">Import CSV</button><button class="btn sm" data-a="tpl">Download as CSV</button>`:""):`<label class="chk"><input type="checkbox" data-a="mine"${mineOnly?" checked":""}> My shifts only</label>`)+`</div>`;
+ h+=`<div class="tb"><button class="btn sm" data-a="today">Today</button><button class="btn sm" data-a="print">Print</button>`+(isPriv()?`<button class="btn sm${editMode?" pri":""}" style="${editMode?"width:auto":""}" data-a="edit">${editMode?"✓ Done editing":"✎ Edit month"}</button><button class="btn sm" data-a="newm">＋ New month</button><button class="btn sm" data-a="ann">📣 Announce</button>`+(editMode?(isPub?`<button class="btn sm" data-a="unpub">${isMgr()?"Ask John to hide from staff":"Hide from staff"}</button>`:"")+`<button class="btn sm pri" style="width:auto" data-a="gen">✨ Draft with rules</button><button class="btn sm" data-a="fill">Fill empty days from the week before</button><button class="btn sm" data-a="impb">Import CSV</button><button class="btn sm" data-a="tpl">Download as CSV</button>`:""):`<label class="chk"><input type="checkbox" data-a="mine"${mineOnly?" checked":""}> My shifts only</label>`)+`</div>`;
  if(isPriv()&&!isPub)h+=`<div class="card" style="border-color:var(--gold)"><b>Draft month.</b> Staff can’t see ${MN[m]} ${y} yet. Add the shifts, then publish.${isMgr()?" John approves your changes and the publishing.":""}<div style="margin-top:8px"><button class="btn sm pri" style="width:auto" data-a="pub">${isMgr()?"Ask John to publish":"Publish for staff"}</button></div></div>`;
  h+=`<div class="msum"><span class="ml">Shifts this month</span>`+ACTIVE.map(k=>`<span>${esc(P[k].n)} <b>${cnt[k]}</b></span>`).join("")+`</div>`;
  h+=`<p class="hint">${editMode?(isMgr()?"Tap any day to set who works. Your changes go to John to approve.":"Tap any day to set who works. This is the official roster."):isMgr()?"Tap any shift to ask for a change. Swaps of your own shift go to the other person. Anything else goes to John.":isAdm()?"Tap any shift to change it. Your changes apply straight away and everyone’s told.":"Tap one of your shifts to ask someone to take it, or to ask John to cancel or move it."}</p>`;
@@ -709,7 +715,8 @@ const pushMenu=()=>pushOn()?`<button class="o" data-a="pushtest" style="margin-t
 
 
 /* ----- what's new + setup guide (change UPDATE for the next release) ----- */
-const UPDATE={id:"2026-12-05-details",items:[
+const UPDATE={id:"2026-12-06-announce",items:[
+ ["📣","Announcements","John and managers can now post news to everyone. It pops up at the top of the roster and buzzes your phone. Tap Got it once you’ve read it."],
  ["👤","Add your details","Tap the person icon at the top → My details. Add your bank, ID, address and tax number so John can pay you. Only you, John and managers can see it."],
  ["📲","Get the app","Install the roster on your home screen. It opens full screen and you stay signed in."],
  ["🔔","Phone notifications","Get a buzz for swap requests, open shifts, approvals, and a 7pm reminder the night before your shift."],
@@ -767,12 +774,128 @@ async function saveDetails(){const pid=detFor,data={};DET_KEYS.forEach(k=>{const
  if(err.length&&$("deterr").dataset.warned!==JSON.stringify(err)){$("deterr").innerHTML=err.map(esc).join("<br>")+"<br>Tap Save again to save anyway.";$("deterr").dataset.warned=JSON.stringify(err);return}
  await guard(async()=>{await api.rpc("save_details",{p_token:token,p_person:pid,p_data:data});closeOv();toast("Details saved ✓");if(pid===me.id)await loadMyDet();if(isAdm())loadAccounts();render()})}
 
+
+/* ----- announcements ----- */
+const annUnread=()=>anns.filter(a=>a.by_id!==me.id&&!(a.read_by||[]).includes(me.id));
+const annCards=()=>annUnread().map(a=>`<div class="card" style="border-color:var(--gold);background:linear-gradient(135deg,rgba(200,165,106,.16),rgba(200,165,106,.04))"><div class="gt" style="margin:0 0 6px">📣 From ${esc(nm(a.by_id))} · ${tm(a.at)}</div><div style="white-space:pre-wrap;line-height:1.45">${esc(a.text)}</div><button class="btn sm pri" style="width:auto;margin-top:10px" data-a="annok" data-id="${a.id}">Got it</button></div>`).join("");
+function showAnn(){const staffN=ACTIVE.filter(k=>SM[k]&&SM[k].status==="active");
+ $("sh").innerHTML=`<h2>ANNOUNCEMENTS</h2>`+(isPriv()?`<textarea class="fld" id="anntx" rows="3" maxlength="1000" placeholder="e.g. Shop closes at 2pm on Friday for stock take"></textarea><p class="hint" style="margin-top:-4px">Everyone gets a buzz on their phone and sees it at the top of the roster.</p><div class="ferr" id="annerr"></div><button class="btn pri" data-a="annpost">📣 Send to everyone</button>`:"")
+ +(anns.length?anns.map(a=>{const seen=(a.read_by||[]),others=people.filter(p=>p.status==="active"&&p.id!==a.by_id),notSeen=others.filter(p=>!seen.includes(p.id));
+   return`<div class="rs" style="margin-top:12px"><div class="hint" style="margin:0 0 4px">${esc(nm(a.by_id))} · ${tm(a.at)}</div><div style="white-space:pre-wrap">${esc(a.text)}</div>${isPriv()?`<div class="hint" style="margin:8px 0 0">Seen by ${others.length-notSeen.length} of ${others.length}${notSeen.length?` · not yet: ${notSeen.map(p=>esc(p.name)).join(", ")}`:" ✓"}</div><button class="btn sm" style="width:auto;margin-top:8px" data-a="annrm" data-id="${a.id}">Remove</button>`:""}</div>`}).join(""):`<p class="hint" style="margin-top:12px">No announcements in the last 30 days.</p>`)
+ +`<button class="o" data-fl="close">Close</button>`;openOv()}
+async function postAnn(){const t=($("anntx").value||"").trim();if(!t){$("annerr").textContent="Write something first.";return}
+ await guard(async()=>{await api.rpc("post_announcement",{p_token:token,p_text:t});await loadAll();closeOv();render();toast("Sent to everyone ✓")})}
+
+/* ----- draft a month with rules ----- */
+/* roster drafter: simulated annealing over shift slots. Pure function, no DOM. */
+function solveRoster(I){
+ // I: {dates:[iso], wd:[0-6], needU:[n], needC:[n], people:[{id,shops:{u,c},days:[bool x7],always:[bool x7],target:null|n}],
+ //     prev:{id:{run:int(days in a row worked up to the day before start), lastC:bool, lastOff:bool}}, rules:{maxRun,minRun,noDoubleOff,noSingleCZ}, iters, restarts, seed}
+ const D=I.dates.length,PP=I.people,NP=PP.length,R=I.rules;let seed=I.seed||12345;
+ const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296},ri=n=>Math.floor(rnd()*n);
+ const el=(p,d,s)=>PP[p].shops[s]&&PP[p].days[I.wd[d]];
+ const auto=PP.map(p=>p.target==null);const fixedSum=PP.reduce((a,p)=>a+(p.target==null?0:p.target),0);
+ const total=I.needU.reduce((a,b)=>a+b,0)+I.needC.reduce((a,b)=>a+b,0);const nAuto=auto.filter(x=>x).length;
+ const share=nAuto?(total-fixedSum)/nAuto:0,lo=PP.map(p=>p.target==null?Math.floor(share):p.target),hi=PP.map(p=>p.target==null?Math.ceil(share):p.target);
+ const czElig=PP.map((p,i)=>auto[i]&&p.shops.c);const nCz=czElig.filter(x=>x).length;const czTotal=I.needC.reduce((a,b)=>a+b,0);
+ const czShare=nCz?czTotal/nCz:0;const weDays=I.wd.map(w=>w===0||w===6);
+ const prev=PP.map(p=>I.prev[p.id]||{run:0,lastC:false,lastOff:true});
+ function cost(U,C,detail){let c=0;const out=detail?[]:null;const W=[];for(let p=0;p<NP;p++)W.push(new Array(D).fill(0));const Z=[];for(let p=0;p<NP;p++)Z.push(new Array(D).fill(0));
+  for(let d=0;d<D;d++){for(const p of U[d]){W[p][d]++}for(const p of C[d]){W[p][d]++;Z[p][d]=1}}
+  for(let p=0;p<NP;p++){const P_=PP[p];let n=0,cz=0,we=0;
+   for(let d=0;d<D;d++){const w=W[p][d];if(w>1){c+=1000;out&&out.push(`${P_.id} twice on ${I.dates[d]}`)}if(w){n++;if(Z[p][d])cz++;if(weDays[d])we++}
+    if(P_.always[I.wd[d]]&&P_.days[I.wd[d]]&&!w){c+=500;out&&out.push(`${P_.id} should always work ${I.dates[d]}`)}}
+   if(n<lo[p]){c+=300*(lo[p]-n);out&&out.push(`${P_.id} has ${n} shifts (wanted ${lo[p]})`)}if(n>hi[p]){c+=300*(n-hi[p]);out&&out.push(`${P_.id} has ${n} shifts (wanted ${hi[p]})`)}
+   // runs
+   let run=prev[p].run;for(let d=0;d<D;d++){if(W[p][d]){run++;if(run>R.maxRun){c+=400;out&&out.push(`${P_.id} works more than ${R.maxRun} days in a row around ${I.dates[d]}`)}}else run=0}
+   if(auto[p]){
+    if(R.noDoubleOff){let lastOff=prev[p].lastOff&&false;for(let d=0;d<D;d++){const off=!W[p][d];if(off&&lastOff){c+=200;out&&out.push(`${P_.id} has 2 days off in a row (${I.dates[d]})`)}lastOff=off}}
+    if(R.minRun){let s=-1;for(let d=0;d<=D;d++){const off=d===D||!W[p][d];if(off){if(s>=0){const len=d-s;const atEdge=s===0||d===D;if(!atEdge&&len<R.minRun){c+=60*(R.minRun-len)}}s=-1}else if(s<0)s=d}}
+    if(czElig[p]){c+=40*Math.max(0,Math.abs(cz-czShare)-0.5)}
+   }
+   if(R.noSingleCZ&&P_.shops.c){for(let d=0;d<D;d++){if(!Z[p][d])continue;const L=d>0?Z[p][d-1]:(prev[p].lastC?1:0),Rr=d<D-1?Z[p][d+1]:1;if(!L&&!Rr){c+=200;out&&out.push(`${P_.id} has a single Cannabi.ZA shift on ${I.dates[d]}`)}}}
+   // continuity bonus
+   for(let d=1;d<D;d++){if(Z[p][d]&&Z[p][d-1])c-=5;else if(W[p][d]&&W[p][d-1]&&!Z[p][d]&&!Z[p][d-1])c-=3}
+   if(prev[p].lastC&&Z[p][0])c-=5;
+   PP[p]._we=we;
+  }
+  // weekend fairness among auto people
+  const wes=PP.map((p,i)=>auto[i]?p._we:null).filter(x=>x!=null);if(wes.length){const m=wes.reduce((a,b)=>a+b,0)/wes.length;wes.forEach(x=>c+=30*Math.max(0,Math.abs(x-m)-1))}
+  return detail?{cost:c,issues:out}:c}
+ function init(){const U=[],C=[],cnt=new Array(NP).fill(0);
+  for(let d=0;d<D;d++){const used=new Set(),pick=(s)=>{let best=-1,bs=1e9;for(let p=0;p<NP;p++){if(used.has(p)||!el(p,d,s))continue;let sc=cnt[p]/Math.max(1,hi[p])+rnd()*0.3;if(PP[p].always[I.wd[d]])sc-=5;if(sc<bs){bs=sc;best=p}}
+    if(best<0){for(let p=0;p<NP;p++)if(!used.has(p)&&PP[p].shops[s]){best=p;break}}if(best<0)best=ri(NP);used.add(best);cnt[best]++;return best};
+   const c=[];for(let k=0;k<I.needC[d];k++)c.push(pick("c"));const u=[];for(let k=0;k<I.needU[d];k++)u.push(pick("u"));U.push(u);C.push(c)}return[U,C]}
+ if(I.evalRows){const ix={};PP.forEach((p,i)=>ix[p.id]=i);const U=I.evalRows.map(r=>r.u.map(x=>ix[x])),C=I.evalRows.map(r=>r.c.map(x=>ix[x]));return cost(U,C,true)}
+ let best=null,bestC=1e18;const iters=I.iters||60000,restarts=I.restarts||6;
+ for(let r=0;r<restarts;r++){let [U,C]=init();let cur=cost(U,C),T0=80,T1=0.3;let lb=cur,lU=U.map(a=>a.slice()),lC=C.map(a=>a.slice());
+  for(let it=0;it<iters;it++){const T=T0*Math.pow(T1/T0,it/iters);const mv=rnd();let undo=null;
+   if(mv<0.45){const d=ri(D),isC=rnd()<0.5&&C[d].length,arr=isC?C[d]:U[d];if(!arr.length)continue;const k=ri(arr.length),p=ri(NP);if(!el(p,d,isC?"c":"u"))continue;const old=arr[k];arr[k]=p;undo=()=>{arr[k]=old}}
+   else if(mv<0.85){const s=rnd()<0.5?"c":"u",A=s==="c"?C:U,d1=ri(D),d2=ri(D);if(!A[d1].length||!A[d2].length||d1===d2)continue;const k1=ri(A[d1].length),k2=ri(A[d2].length),p=A[d1][k1],q=A[d2][k2];if(!el(q,d1,s)||!el(p,d2,s))continue;A[d1][k1]=q;A[d2][k2]=p;undo=()=>{A[d1][k1]=p;A[d2][k2]=q}}
+   else{const d=ri(D);if(!U[d].length||!C[d].length)continue;const a=ri(U[d].length),b=ri(C[d].length),p=U[d][a],q=C[d][b];if(!el(q,d,"u")||!el(p,d,"c"))continue;U[d][a]=q;C[d][b]=p;undo=()=>{U[d][a]=p;C[d][b]=q}}
+   const nc=cost(U,C);if(nc<=cur||rnd()<Math.exp((cur-nc)/T)){cur=nc;if(cur<lb){lb=cur;lU=U.map(a=>a.slice());lC=C.map(a=>a.slice())}}else undo()}
+  if(lb<bestC){bestC=lb;best=[lU,lC]}}
+ const det=cost(best[0],best[1],true);const issues=[...new Set(det.issues)];
+ return{rows:I.dates.map((ds,d)=>({ds,u:best[0][d].map(p=>PP[p].id),c:best[1][d].map(p=>PP[p].id)})),cost:det.cost,issues,share:{lo,hi}}}
+
+
+const WDL=["S","M","T","W","T","F","S"],WDN=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+let gen=null;
+function defRules(){return{needU:[2,1,1,2,2,2,2],needC:[1,1,1,1,1,1,1],maxRun:5,minRun:3,noDoubleOff:true,noSingleCZ:true,people:{}}}
+function fullRules(r){r=Object.assign(defRules(),r||{});r.people=Object.assign({},r.people||{});
+ people.filter(p=>p.status==="active").forEach(p=>{if(!r.people[p.id])r.people[p.id]={on:p.role!=="admin",u:true,c:true,days:[1,1,1,1,1,1,1],always:[0,0,0,0,0,0,0],target:null}});
+ Object.keys(r.people).forEach(k=>{if(!SM[k]||SM[k].status!=="active")delete r.people[k]});return r}
+async function showGen(){let saved=null;try{saved=await api.rpc("get_setting",{p_token:token,p_k:"roster_rules"})}catch(e){}
+ const md=monthDates(view.y,view.m);gen={rules:fullRules(saved),from:md[0],to:md[md.length-1],seed:1};drawGen()}
+function drawGen(){const r=gen.rules,ids=Object.keys(r.people).sort((a,b)=>(SM[a].sort||0)-(SM[b].sort||0));
+ const chips=(id,key)=>r.people[id][key].map((on,i)=>`<button class="btn sm${on?" pri":""}" style="width:34px;padding:6px 0" data-a="gtog" data-id="${id}" data-k="${key}" data-i="${i}">${WDL[i]}</button>`).join("");
+ const have=Object.keys(days).filter(d=>d>=gen.from&&d<=gen.to&&filled(days[d])).length;
+ $("sh").innerHTML=`<h2>DRAFT ${MN[view.m].toUpperCase()} ${view.y}</h2><p class="hint">Set the rules, then the app works out a fair roster. You can still change anything after.</p>
+ <div class="gt">Dates</div><div style="display:flex;gap:8px"><input class="fld" type="date" id="g_from" value="${gen.from}"><input class="fld" type="date" id="g_to" value="${gen.to}"></div>${have?`<p class="hint" style="color:var(--gold2)">${have} day${have===1?"":"s"} in these dates already ${have===1?"has":"have"} shifts. The draft will replace them.</p>`:""}
+ <div class="gt">Who works</div>`+ids.map(id=>{const q=r.people[id];return`<div class="rs" style="margin-bottom:10px"><label class="chk" style="font-weight:600"><input type="checkbox" data-a="gset" data-id="${id}" data-k="on"${q.on?" checked":""}> ${esc(nm(id))}</label>${q.on?`
+  <div style="display:flex;gap:14px;margin:8px 0"><label class="chk"><input type="checkbox" data-a="gset" data-id="${id}" data-k="u"${q.u?" checked":""}> Urban Haze</label><label class="chk"><input type="checkbox" data-a="gset" data-id="${id}" data-k="c"${q.c?" checked":""}> Cannabi.ZA</label></div>
+  <div class="hint" style="margin:6px 0 4px">Can work on</div><div style="display:flex;gap:4px;flex-wrap:wrap">${chips(id,"days")}</div>
+  <div class="hint" style="margin:8px 0 4px">Always works on</div><div style="display:flex;gap:4px;flex-wrap:wrap">${chips(id,"always")}</div>
+  <div style="display:flex;align-items:center;gap:8px;margin-top:8px"><span class="hint" style="margin:0">Shifts</span><select class="fld" style="width:auto;margin:0" data-a="gtarget" data-id="${id}"><option value="">Fair share</option>${Array.from({length:31},(_,n)=>n+1).map(n=>`<option${q.target===n?" selected":""}>${n}</option>`).join("")}</select></div>`:""}</div>`}).join("")
+ +`<div class="gt">People needed per day</div><div style="overflow-x:auto"><table style="width:100%;font-size:13px"><tr><td></td>${["Su","Mo","Tu","We","Th","Fr","Sa"].map(d=>`<td style="text-align:center">${d}</td>`).join("")}</tr>`
+ +[["needU","UH"],["needC","CZ"]].map(([k,l])=>`<tr><td>${l}</td>${r[k].map((n,i)=>`<td><select class="fld" style="margin:0;padding:4px 2px;min-width:0;width:100%" data-a="gneed" data-k="${k}" data-i="${i}">${[0,1,2,3].map(v=>`<option${v===n?" selected":""}>${v}</option>`).join("")}</select></td>`).join("")}</tr>`).join("")+`</table></div>
+ <div class="gt">Rules</div>
+ <label class="chk" style="display:flex;margin:6px 0">Max days in a row&nbsp;<select class="fld" style="width:auto;margin:0" data-a="gnum" data-k="maxRun">${[3,4,5,6,7].map(v=>`<option${v===r.maxRun?" selected":""}>${v}</option>`).join("")}</select></label>
+ <label class="chk" style="display:flex;margin:6px 0">Work at least&nbsp;<select class="fld" style="width:auto;margin:0" data-a="gnum" data-k="minRun">${[1,2,3,4].map(v=>`<option${v===r.minRun?" selected":""}>${v}</option>`).join("")}</select>&nbsp;days between days off</label>
+ <label class="chk" style="margin:6px 0"><input type="checkbox" data-a="grule" data-k="noDoubleOff"${r.noDoubleOff?" checked":""}> Spread days off (no 2 days off in a row)</label>
+ <label class="chk" style="margin:6px 0"><input type="checkbox" data-a="grule" data-k="noSingleCZ"${r.noSingleCZ?" checked":""}> No single shifts at Cannabi.ZA (always 2+ days in a row)</label>
+ <p class="hint">“Fair share” splits the shifts evenly between everyone not on a set number. Spread-days-off only applies to fair-share people.</p>
+ <button class="btn pri" data-a="gengo">✨ Make the draft</button><button class="o" data-fl="close">Cancel</button>`;openOv()}
+function genInput(){const r=gen.rules,ds=[];for(let d=parse(gen.from);iso(d)<=gen.to;d.setDate(d.getDate()+1))ds.push(iso(d));
+ const ppl=Object.keys(r.people).filter(id=>r.people[id].on&&(r.people[id].u||r.people[id].c)).map(id=>{const q=r.people[id];return{id,shops:{u:!!q.u,c:!!q.c},days:q.days.map(Boolean),always:q.always.map(Boolean),target:q.target}});
+ const prev={};ppl.forEach(p=>{let run=0;const d=parse(gen.from);let lastC=false,lastOff=true;for(let i=0;i<10;i++){d.setDate(d.getDate()-1);const g=days[iso(d)];const w=g&&(g.u.includes(p.id)||g.c.includes(p.id));if(i===0){lastOff=!w;lastC=!!(g&&g.c.includes(p.id))}if(!w)break;run++}prev[p.id]={run,lastC,lastOff}});
+ const wd=ds.map(x=>parse(x).getDay());return{dates:ds,wd,needU:wd.map(w=>r.needU[w]),needC:wd.map(w=>r.needC[w]),people:ppl,prev,rules:{maxRun:r.maxRun,minRun:r.minRun,noDoubleOff:r.noDoubleOff,noSingleCZ:r.noSingleCZ},iters:70000,restarts:12,seed:gen.seed}}
+function runSolver(inp){return new Promise((ok,bad)=>{try{const src=solveRoster.toString()+";onmessage=e=>postMessage(solveRoster(e.data))";const w=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));
+  w.onmessage=e=>{ok(e.data);w.terminate()};w.onerror=e=>{w.terminate();try{ok(solveRoster(inp))}catch(x){bad(x)}};w.postMessage(inp)}catch(e){setTimeout(()=>{try{ok(solveRoster(inp))}catch(x){bad(x)}},30)}})}
+async function genGo2(){gen.inp.seed=gen.seed;$("sh").innerHTML=`<h2>WORKING IT OUT…</h2><div style="text-align:center;font-size:34px;margin:20px 0">✨</div>`;try{gen.res=await runSolver(gen.inp);drawGenResult()}catch(e){toast("Couldn’t make a draft","bad")}}
+async function genGo(){const f=$("g_from").value,t=$("g_to").value;if(!f||!t||t<f){toast("Check the dates","bad");return}if((parse(t)-parse(f))/864e5>62){toast("Pick 2 months or less","bad");return}
+ gen.from=f;gen.to=t;const inp=genInput();if(!inp.people.length){toast("Tick at least one person","bad");return}
+ try{await api.rpc("save_setting",{p_token:token,p_k:"roster_rules",p_v:gen.rules})}catch(e){}
+ $("sh").innerHTML=`<h2>WORKING IT OUT…</h2><p class="hint">Trying thousands of rosters to find the fairest one. Takes a few seconds.</p><div style="text-align:center;font-size:34px;margin:20px 0" class="spin">✨</div>`;
+ try{gen.res=await runSolver(inp);gen.inp=inp;drawGenResult()}catch(e){toast("Couldn’t make a draft: "+(e.message||e),"bad");drawGen()}}
+function drawGenResult(){const R=gen.res,inp=gen.inp,cnt={},cz={},we={};inp.people.forEach(p=>{cnt[p.id]=0;cz[p.id]=0;we[p.id]=0});
+ R.rows.forEach((x,i)=>{x.u.concat(x.c).forEach(p=>{cnt[p]++;if(inp.wd[i]===0||inp.wd[i]===6)we[p]++});x.c.forEach(p=>cz[p]++)});
+ const issues=R.issues.map(t=>t.replace(/^(\w+) /,(m,id)=>(SM[id]?SM[id].name:id)+" ").replace(/(\d{4}-\d{2}-\d{2})/g,d=>lab(d)));
+ $("sh").innerHTML=`<h2>YOUR DRAFT</h2>${issues.length?`<div class="rs" style="border-color:#c0574b"><b>Couldn’t fit every rule:</b><br>${issues.slice(0,8).map(esc).join("<br>")}<br><span class="hint">Try another, or loosen a rule.</span></div>`:`<p class="hint">✓ Every rule fits.</p>`}
+ <div class="w" style="margin:10px 0"><table style="font-size:13px"><thead><tr><th>Name</th><th>Shifts</th><th>CZ</th><th>Weekends</th><th>Pay</th></tr></thead><tbody>${inp.people.map(p=>`<tr><td>${esc(nm(p.id))}</td><td>${cnt[p.id]}</td><td>${cz[p.id]}</td><td>${we[p.id]}</td><td>${money(cnt[p.id]*DAY_RATE)}</td></tr>`).join("")}</tbody></table></div>
+ <div class="w"><table style="font-size:13px"><thead><tr><th>Date</th><th>Urban Haze</th><th>Cannabi.ZA</th></tr></thead><tbody>${R.rows.map((x,i)=>`<tr${inp.wd[i]===0||inp.wd[i]===6?' style="background:rgba(200,165,106,.07)"':""}><td>${WDN[inp.wd[i]]} ${parse(x.ds).getDate()}</td><td>${x.u.map(k=>esc(nm(k))).join(", ")||"—"}</td><td>${x.c.map(k=>esc(nm(k))).join(", ")||"—"}</td></tr>`).join("")}</tbody></table></div>
+ <p class="hint">${months[gen.from.slice(0,7)]?`<b style="color:var(--gold2)">This month is published.</b> Staff will see the new roster straight away and get told about changes.`:`It goes in as a <b>draft</b>. Staff can’t see it until you publish.`}</p>
+ <button class="btn pri" data-a="genuse">Use this draft</button><div style="display:flex;gap:8px;margin-top:8px"><button class="btn" style="flex:1" data-a="genagain">↻ Try another</button><button class="btn" style="flex:1" data-a="genback">Change rules</button></div><button class="o" data-fl="close">Cancel</button>`;$("sh").scrollTop=0}
+async function genUse(){const rows=gen.res.rows.map(x=>({ds:x.ds,u:x.u,c:x.c,xu:false,xc:false}));const yms=[...new Set(rows.map(r=>r.ds.slice(0,7)))];
+ await guard(async()=>{for(const ym of yms)if(!(ym in months))await api.upsertMonth(ym,false)});busy=false;
+ const lbl=`Drafted ${lab(rows[0].ds)} to ${lab(rows[rows.length-1].ds)} with the roster rules`;gen=null;await saveDays(rows,lbl)}
+
 /* ----- bell + account menu ----- */
 function showBell(){$("sh").innerHTML=`<h2>NOTIFICATIONS</h2>`+(notes.length?notes.slice(0,40).map(n=>`<div class="row" style="${n.read?"opacity:.6":""}">${esc(n.text)}<br><i>${tm(n.at)}</i></div>`).join(""):'<div class="empty">Nothing yet.</div>')+`<button class="o" data-fl="close" style="margin-top:10px">Close</button>`;openOv();
  if(notes.some(n=>!n.read)){api.markRead(me.id).then(()=>{notes.forEach(n=>n.read=true);render()}).catch(()=>{})}}
 function showMenu(){const dn=myDet?myDet.need-myDet.filled:0;$("sh").innerHTML=`<h2>${esc(me.name).toUpperCase()}</h2><p class="hint" style="margin-top:-6px">${me.role==="admin"?"Owner":me.role==="manager"?"Manager":"Staff"}</p>`+
  `<button class="o" data-a="det" data-id="${esc(me.id)}" style="text-align:left;display:flex;align-items:center;gap:10px"><span style="flex:1"><b>My details</b><br><span class="hint" style="margin:0">Bank, tax number, address, ID, emergency contact</span></span>${myDet?(dn?`<span class="st-declined" style="font-size:12px">${dn} to fill</span>`:`<span class="st-approved" style="font-size:12px">✓ Done</span>`):""}</button>`+
- `<button class="o" data-a="upd" style="margin-top:10px">What’s new / setup</button>${pushMenu()}${standalone()?"":`<button class="o" data-a="install" style="margin-top:14px">Install the app on this phone</button>`}`+
+ `<button class="o" data-a="ann" style="margin-top:10px">📣 Announcements${anns.length?` (${anns.length})`:""}</button><button class="o" data-a="upd" style="margin-top:10px">What’s new / setup</button>${pushMenu()}${standalone()?"":`<button class="o" data-a="install" style="margin-top:14px">Install the app on this phone</button>`}`+
  `<button class="o" data-a="cpshow" style="margin-top:14px">Change password</button><div id="cpbox" style="display:none"><input class="fld" id="cp0" type="password" placeholder="Current password" autocomplete="current-password"><input class="fld" id="cp1" type="password" placeholder="New password (6+ characters)" autocomplete="new-password"><div class="ferr" id="cperr"></div><button class="btn pri" data-a="cpgo">Change password</button></div>`+
  `<button class="o" data-a="out" style="margin-top:14px">Sign out</button><button class="o" data-fl="close">Close</button>`;openOv()}
 
@@ -806,6 +929,16 @@ document.addEventListener("click",async e=>{
  if(x==="tab"){tab=a.dataset.k;answering=null;animNext=true;if(tab==="staff")loadAccounts();render();scrollTo(0,0);return}
  if(x==="bell")return showBell();
  if(x==="upd"){closeOv();return showUpdate()}
+ if(x==="ann"){closeOv();return showAnn()}
+ if(x==="annpost")return postAnn();
+ if(x==="annok"){const a=anns.find(z=>z.id==id);if(a){a.read_by=[...(a.read_by||[]),me.id];render();try{await api.rpc("read_announcement",{p_token:token,p_id:a.id})}catch(e){}}return}
+ if(x==="annrm"){await guard(async()=>{await api.rpc("remove_announcement",{p_token:token,p_id:+id});await loadAll();showAnn();render()});return}
+ if(x==="gen")return showGen();
+ if(x==="gtog"){const q=gen.rules.people[id],k=a.dataset.k,i=+a.dataset.i;q[k][i]=q[k][i]?0:1;if(k==="always"&&q.always[i])q.days[i]=1;if(k==="days"&&!q.days[i])q.always[i]=0;const st=$("sh").scrollTop;gen.from=$("g_from").value||gen.from;gen.to=$("g_to").value||gen.to;drawGen();$("sh").scrollTop=st;return}
+ if(x==="gengo")return genGo();
+ if(x==="genagain"){gen.seed++;return genGo2()}
+ if(x==="genback"){drawGen();return}
+ if(x==="genuse")return genUse();
  if(x==="det")return showDetails(a.dataset.id);
  if(x==="detsave")return saveDetails();
  if(x==="cpshow"){$("cpbox").style.display="";a.style.display="none";$("cp0").focus();return}
@@ -888,6 +1021,11 @@ start();
 document.addEventListener("click",e=>{const p=e.target.closest("[data-a=practice]");if(p){try{sessionStorage.setItem("uh_practice","1")}catch(x){}DEMO=true;start();return}
  const a=e.target.closest("[data-a=demoreset]");if(a&&DEMO){e.preventDefault();try{localStorage.removeItem("uh_live_demo");localStorage.removeItem("uh_sbx_token")}catch(x){}location.reload()}});
 
+document.addEventListener("change",e=>{const t=e.target,x=t.dataset&&t.dataset.a;if(!gen||!x||!/^g(set|rule|num|need|target)$/.test(x))return;const r=gen.rules,k=t.dataset.k;
+ if($("g_from")){gen.from=$("g_from").value||gen.from;gen.to=$("g_to").value||gen.to}
+ if(x==="gset"){r.people[t.dataset.id][k]=t.checked;const st=$("sh").scrollTop;drawGen();$("sh").scrollTop=st}
+ else if(x==="grule")r[k]=t.checked;else if(x==="gnum")r[k]=+t.value;else if(x==="gneed")r[k][+t.dataset.i]=+t.value;
+ else if(x==="gtarget")r.people[t.dataset.id].target=t.value?+t.value:null});
 document.addEventListener("change",async e=>{if(e.target.id!=="sbxwho"||!DEMO)return;const pid=e.target.value;
  await guard(async()=>{try{await api.rpc("sign_out",{p_token:token})}catch(x){}closeOv();editMode=false;openPerson=null;answering=null;await startSession(await api.rpc("sign_in",{p_email:(pid+"@sandbox").toLowerCase(),p_pw:"sandbox"}));toast("Now viewing as "+nm(pid))})});
 
