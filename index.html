@@ -248,6 +248,7 @@ function supabaseBackend(tok){
   addLog:(by_id,text)=>call("add_log",{p_text:text}),
   addNotes:rows=>rows.length?call("add_notes",{p_rows:rows}):null,
   markRead:()=>call("mark_read"),
+  leaveSummary:()=>call("leave_summary"),
   clearNotes:ids=>call("clear_notes",{p_ids:ids}),
   savePush:sub=>call("save_push",{p_sub:sub}),
   dropPush:ep=>call("drop_push",{p_endpoint:ep}),
@@ -315,7 +316,7 @@ function mockBackend(seed){
  return{
   _state:S,
   rpc:async(f,a)=>{await sleep(15);if(!R[f])fail("Unknown function "+f);return cl(R[f](a||{}))},
-  async loadAll(meId){await sleep(10);S.ann=S.ann||[];return cl({bdays:Object.entries(S.details||{}).filter(([k,v])=>v.data&&/^\d{4}-\d\d-\d\d$/.test(v.data.dob||"")&&v.data.bday_private!=="1"&&S.people.some(p=>p.id===k&&p.status==="active")).map(([k,v])=>({person_id:k,md:v.data.dob.slice(5)})),cfg:{shops:(S.settings||{}).shops||null,pay:(S.settings||{}).pay||null},ann:S.ann.filter(a=>a.active).map(a=>({...a,read_by:(S.annr||[]).filter(r=>r.ann_id===a.id).map(r=>r.person_id)})).sort((a,b)=>a.at<b.at?1:-1),people:S.people.slice().sort((a,b)=>a.sort-b.sort),days:S.days,months:S.months,requests:S.requests.slice().sort((a,b)=>a.created_at<b.created_at?1:-1),log:S.log.slice().sort((a,b)=>b.id-a.id).slice(0,400),notes:S.notes.filter(n=>n.to_id===meId).sort((a,b)=>b.id-a.id).slice(0,60)})},
+  async loadAll(meId){await sleep(10);S.ann=S.ann||[];return cl({cfg2:{leave:(S.settings||{}).leave||null},bdays:Object.entries(S.details||{}).filter(([k,v])=>v.data&&/^\d{4}-\d\d-\d\d$/.test(v.data.dob||"")&&v.data.bday_private!=="1"&&S.people.some(p=>p.id===k&&p.status==="active")).map(([k,v])=>({person_id:k,md:v.data.dob.slice(5)})),cfg:{shops:(S.settings||{}).shops||null,pay:(S.settings||{}).pay||null},ann:S.ann.filter(a=>a.active).map(a=>({...a,read_by:(S.annr||[]).filter(r=>r.ann_id===a.id).map(r=>r.person_id)})).sort((a,b)=>a.at<b.at?1:-1),people:S.people.slice().sort((a,b)=>a.sort-b.sort),days:S.days,months:S.months,requests:S.requests.slice().sort((a,b)=>a.created_at<b.created_at?1:-1),log:S.log.slice().sort((a,b)=>b.id-a.id).slice(0,400),notes:S.notes.filter(n=>n.to_id===meId).sort((a,b)=>b.id-a.id).slice(0,60)})},
   people:async()=>cl(S.people.slice().sort((a,b)=>a.sort-b.sort)),
   getDay:async ds=>cl(S.days.find(d=>d.day===ds)||null),
   async upsertDays(rows){rows.forEach(r=>{const i=S.days.findIndex(d=>d.day===r.day);const v={...(i>=0?S.days[i]:{u:[],c:[],ou:[],oc:[],xu:false,xc:false}),...cl(r),updated_at:nowI()};if(i>=0)S.days[i]=v;else S.days.push(v)});changed("days")},
@@ -328,6 +329,7 @@ function mockBackend(seed){
   async savePush(){},async dropPush(){},
   async pushTest(){S.notes.push({id:S.seq++,at:nowI(),read:false,to_id:me.id,text:"Notifications are on ✓ (practice mode doesn’t buzz your phone)"});changed("notes")},
   async clearNotes(ids){const me_=me&&me.id;S.notes=S.notes.filter(n=>!(n.to_id===me_&&(!ids||ids.includes(n.id))));changed("notes")},
+  async leaveSummary(){return mockLeave()},
   async markRead(id){S.notes.forEach(n=>{if(n.to_id===id)n.read=true});changed("notes")},
   async upsertPerson(p){const i=S.people.findIndex(x=>x.id===p.id);if(i>=0)S.people[i]={...S.people[i],...p};else S.people.push(p);changed("people")},
   subscribe(cb){subs.push(cb);window.addEventListener("storage",e=>{if(e.key===K){try{S=JSON.parse(e.newValue)}catch(x){}cb("all")}})}
@@ -361,7 +363,7 @@ const approverOf=r=>(r.type==="swap"||r.type==="trade")&&!r.needs_john?r.to_id:"
 const canDecide=r=>r.status==="pending"&&me&&(isAdm()||((r.type==="swap"||r.type==="trade")&&!r.needs_john&&r.to_id===me.id));
 const canWithdraw=r=>r.status==="pending"&&me&&r.by_id===me.id;
 const involves=r=>me&&(isPriv()||r.type==="open"||r.by_id===me.id||r.from_id===me.id||r.to_id===me.id);
-const desc=r=>r.type==="dayoff"?`${nm(r.from_id)} asks for the day off`:r.type==="open"?(r.status==="approved"&&r.to_id?`${nm(r.to_id)} picked up the open ${V[r.v]} shift (was ${nm(r.from_id)}’s)`:`Open shift at ${V[r.v]} (was ${nm(r.from_id)}’s)`):r.type==="trade"?((r.extra||{}).back?`Trade: ${nm(r.to_id)} takes ${nm(r.from_id)}’s ${V[r.v]} shift, ${nm(r.from_id)} takes ${nm(r.to_id)}’s ${V[r.extra.back.v]} shift on ${lab(r.extra.back.day)}`:`Trade: ${nm(r.from_id)} wants ${nm(r.to_id)} to take this ${V[r.v]} shift, for one of ${nm(r.to_id)}’s`):r.type==="roster"?((r.extra||{}).label||"Roster change"):r.type==="publish"?`${(r.extra||{}).on?"Publish":"Hide"} ${MN[fromYm((r.extra||{}).ym||"2026-01").m]} ${fromYm((r.extra||{}).ym||"2026-01").y} ${(r.extra||{}).on?"for":"from"} staff`:r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
+const desc=r=>r.type==="leave"?`${nm(r.from_id)} wants leave: ${leaveRange(r)}`:r.type==="dayoff"?`${nm(r.from_id)} asks for the day off`:r.type==="open"?(r.status==="approved"&&r.to_id?`${nm(r.to_id)} picked up the open ${V[r.v]} shift (was ${nm(r.from_id)}’s)`:`Open shift at ${V[r.v]} (was ${nm(r.from_id)}’s)`):r.type==="trade"?((r.extra||{}).back?`Trade: ${nm(r.to_id)} takes ${nm(r.from_id)}’s ${V[r.v]} shift, ${nm(r.from_id)} takes ${nm(r.to_id)}’s ${V[r.extra.back.v]} shift on ${lab(r.extra.back.day)}`:`Trade: ${nm(r.from_id)} wants ${nm(r.to_id)} to take this ${V[r.v]} shift, for one of ${nm(r.to_id)}’s`):r.type==="roster"?((r.extra||{}).label||"Roster change"):r.type==="publish"?`${(r.extra||{}).on?"Publish":"Hide"} ${MN[fromYm((r.extra||{}).ym||"2026-01").m]} ${fromYm((r.extra||{}).ym||"2026-01").y} ${(r.extra||{}).on?"for":"from"} staff`:r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
 const waitOn=r=>r.type==="open"?"Open: anyone off that day can take it":(r.type==="swap"||r.type==="trade")&&!r.needs_john?"Waiting for "+nm(r.to_id):"Waiting for John";
 const ST={pending:"pending",approved:"approved",declined:"declined",withdrawn:"withdrawn",void:"couldn’t apply"};
 
@@ -390,13 +392,13 @@ async function doSignin(){const em=$("em").value.trim(),pw=$("pw").value;if(!em)
 document.addEventListener("submit",e=>{if(e.target.id==="lform"){e.preventDefault();doSignin()}});
 async function startSession(res){token=res.token;try{localStorage.setItem(TK(),token)}catch(e){}await enter(res.person_id)}
 async function enter(pid){await loadAll(pid);me=SM[pid];if(!me||me.status!=="active"){await signOut();return}
- $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast();pushSync();loadMyDet().then(()=>setTimeout(()=>{if(!me||DEMO||$("ov").style.display==="flex")return;if(me.role==="admin"&&lsGet(JN_KEY)!=="1")showJohnNew();else if(payDue())showPayPop()},600))}
+ $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast();pushSync();loadLeave();loadMyDet().then(()=>setTimeout(()=>{if(!me||DEMO||$("ov").style.display==="flex")return;if(me.role==="admin"&&lsGet(JN_KEY)!=="1")showJohnNew();else if(payDue())showPayPop()},600))}
 async function signOut(){try{const ep=await pushEndpoint();if(ep&&token)await api.dropPush(ep)}catch(e){}try{if(token)await api.rpc("sign_out",{p_token:token})}catch(e){}token=null;me=null;accounts=null;editMode=false;openPerson=null;try{localStorage.removeItem(TK())}catch(e){}closeOv();authMode="in";showAuth("in")}
 
 /* ===== DATA ===== */
 async function loadAll(pid){const d=await api.loadAll(pid||(me&&me.id));
  people=d.people;buildP();days={};d.days.forEach(r=>{days[r.day]={u:r.u||[],c:r.c||[],ou:r.ou||[],oc:r.oc||[],xu:!!r.xu,xc:!!r.xc}});
- months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes;anns=d.ann||[];bdays={};(d.bdays||[]).forEach(b=>{(bdays[b.md]=bdays[b.md]||[]).push(b.person_id)});applyCfg(d.cfg||{})}
+ months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes;anns=d.ann||[];bdays={};(d.bdays||[]).forEach(b=>{(bdays[b.md]=bdays[b.md]||[]).push(b.person_id)});applyCfg(Object.assign({},d.cfg||{},d.cfg2||{}))}
 async function loadAccounts(){if(!isPriv())return;try{accounts=await api.rpc("list_accounts",{p_token:token});if(tab==="staff")render()}catch(e){accounts=null}try{detList={};(await api.rpc("list_details",{p_token:token})).forEach(d=>detList[d.person_id]=d);if(tab==="staff")render()}catch(e){detList=null}}
 async function loadMyDet(){try{myDet=await api.rpc("my_details_status",{p_token:token});render()}catch(e){myDet=null}}
 const payDue=()=>me&&me.role!=="admin"&&myDet&&myDet.filled<myDet.need;
@@ -405,7 +407,7 @@ function showPayPop(){$("sh").innerHTML=`<div style="text-align:center;padding:6
  <p style="font-size:15px;line-height:1.5;margin:0 0 6px">John needs your details to pay you: <b>bank account, ID number, address</b> and an <b>emergency contact</b>.</p>
  <p class="hint" style="margin:0 0 14px">${myDet.filled?`You’ve done ${myDet.filled} of ${myDet.need}. `:""}Only you, John and managers can see it. Takes about 2 minutes.</p></div>
  <button class="btn pri" style="font-size:17px;padding:16px" data-a="det" data-id="${esc(me.id)}">Fill it in now</button><button class="o" data-fl="close">Later</button>`;openOv()}
-let rt;function refreshSoon(t){clearTimeout(rt);rt=setTimeout(async()=>{if(!me)return;try{TODAY=iso(new Date());await loadAll();const f=SM[me.id];if(!f||f.status!=="active"){await signOut();return}me=f;if(typing()){laterRender=true;return}if(!$("ov").style.display||$("ov").style.display==="none")render();else softRender();if(t==="all"||t==="accounts")loadAccounts()}catch(e){}},350)}
+let rt;function refreshSoon(t){clearTimeout(rt);rt=setTimeout(async()=>{if(!me)return;try{TODAY=iso(new Date());await loadAll();loadLeave();const f=SM[me.id];if(!f||f.status!=="active"){await signOut();return}me=f;if(typing()){laterRender=true;return}if(!$("ov").style.display||$("ov").style.display==="none")render();else softRender();if(t==="all"||t==="accounts")loadAccounts()}catch(e){}},350)}
 let laterRender=false;const typing=()=>{const a=document.activeElement;return a&&$("view").contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)};
 document.addEventListener("focusout",()=>setTimeout(()=>{if(laterRender&&!typing()){laterRender=false;render()}},80));
 function softRender(){/* overlay open: refresh the page behind it without closing the sheet */const y=scrollY;render();scrollTo(0,y)}
@@ -488,7 +490,7 @@ function vRoster(){
  dates.forEach((ds,j)=>{const d=parse(ds),dow=d.getDay();
   if(mineOnly&&!isAdm()&&!working(ds).has(me.id))return;
   if(dow===1||j===0)h+=`<tr class="wk"><td colspan="3">Week of ${d.getDate()} ${M[d.getMonth()]}</td></tr>`;
-  h+=`<tr data-date="${ds}" class="${dow%6===0?"we":""}${ds<TODAY?" past":""}${ds===TODAY?" today":""}"><td class="d">${ds<TODAY?"🔒 ":""}${d.getDate()}<span>${D[dow]}</span>${isPH(ds)?'<em class="phm">Holiday</em>':""}${bdayOn(ds).length?`<em class="phm" title="Birthday" style="background:rgba(181,139,176,.18);color:#e3c4df">🎂 ${bdayOn(ds).map(k=>esc(nm(k))).join(", ")}</em>`:""}</td><td>${cell(ds,"u",pend)}</td><td>${cell(ds,"c",pend)}</td></tr>`});
+  h+=`<tr data-date="${ds}" class="${dow%6===0?"we":""}${ds<TODAY?" past":""}${ds===TODAY?" today":""}"><td class="d">${ds<TODAY?"🔒 ":""}${d.getDate()}<span>${D[dow]}</span>${isPH(ds)?'<em class="phm">Holiday</em>':""}${leaveOn(ds).length?`<em class="phm" title="On leave" style="background:rgba(124,196,135,.14);color:#a9dbb0">🌴 ${leaveOn(ds).map(k=>esc(nm(k))).join(", ")}</em>`:""}${bdayOn(ds).length?`<em class="phm" title="Birthday" style="background:rgba(181,139,176,.18);color:#e3c4df">🎂 ${bdayOn(ds).map(k=>esc(nm(k))).join(", ")}</em>`:""}</td><td>${cell(ds,"u",pend)}</td><td>${cell(ds,"c",pend)}</td></tr>`});
  return h+"</tbody></table></div>"}
 
 /* ----- request flow (bottom sheet, step 1: what; step 2: reason) ----- */
@@ -520,6 +522,9 @@ async function sendFlow(){const {ds,v,who,t,to}=flow,why=($("why").value||"").tr
 async function applyChange(r){
  if(r.type==="publish"){const x=r.extra||{};await api.upsertMonth(x.ym,!!x.on);await api.addLog(me.id,`${x.on?"Published":"Hid"} ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} (asked by ${nm(r.by_id)})`);if(x.on)await notify(ACTIVE,`The ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} roster is out. Check your shifts.`);return true}
  if(r.type==="roster"){const x=r.extra||{},rows=(x.rows||[]).filter(q=>q.ds>=TODAY);if(!rows.length)return"those days have passed";await writeDays(rows,`${x.label} (asked by ${nm(r.by_id)})`);return true}
+ if(r.type==="leave"){const ds=((r.extra||{}).days||[]).filter(d=>d>=TODAY),rows=[];for(const d of ds){const f=await api.getDay(d);if(!f)continue;const u=(f.u||[]).filter(k=>k!==r.from_id),c=(f.c||[]).filter(k=>k!==r.from_id);if(u.length!==(f.u||[]).length||c.length!==(f.c||[]).length)rows.push({ds:d,u,c,xu:!!f.xu,xc:!!f.xc})}
+  if(rows.length){await writeDays(rows,`${nm(r.from_id)} is on leave ${leaveRange(r)}`);setTimeout(()=>toast(`${nm(r.from_id)} came off the roster on ${rows.length} day${rows.length===1?"":"s"}. Check who covers.`,"bad"),600)}
+  await api.addLog(me.id,`Approved leave for ${nm(r.from_id)}: ${leaveRange(r)}`);loadLeave();return true}
  if(r.type==="dayoff"){await api.addLog(me.id,`Approved a day off for ${nm(r.from_id)} on ${lab(r.day)}`);if(working(r.day).has(r.from_id))setTimeout(()=>toast(`${nm(r.from_id)} is still rostered on ${lab(r.day)}. Change it in Edit month.`,"bad"),400);return true}
  if(r.type==="trade"){const b=(r.extra||{}).back;if(!b)return"no shift was picked to trade";if(r.day<TODAY||b.day<TODAY)return"one of those days has passed";
   const g=async ds=>{const f=await api.getDay(ds);return f?{u:f.u||[],c:f.c||[],ou:f.ou||[],oc:f.oc||[],xu:!!f.xu,xc:!!f.xc}:blank()};const d1=await g(r.day),d2=await g(b.day);
@@ -542,7 +547,7 @@ function vMe(){const k=me.id,n=new Date(),cur=ymk(n.getFullYear(),n.getMonth()),
  const card=ym=>{const o=fromYm(ym),st=shiftStats(k,ym);return`<div class="card"><h2>${MN[o.m].toUpperCase()} ${o.y}</h2><div class="pls">`+
   `<div class="pl"><span>Shifts this month</span><b>${st.total}</b></div><div class="pl"><span>Done so far</span><b>${st.done}</b></div><div class="pl"><span>Still to come</span><b>${st.left}</b></div>`+
   `<div class="pl"><span>Earned so far (${money(DAY_RATE)} a day)</span><b>${money(st.done*DAY_RATE)}</b></div><div class="pl b g"><span>Pay for the month</span><b>${money(st.total*DAY_RATE)}</b></div></div></div>`};
- let h=card(cur)+(months[nx]?card(nx):"");
+ let h=card(cur)+(months[nx]?card(nx):"")+leaveCard();
  h+=`<div class="card"><h2>MY CALENDAR</h2><p class="hint">Adds all your upcoming shifts to your phone’s calendar. Your phone then reminds you at 7pm the night before each shift.</p><button class="btn pri" data-a="ics">Add my shifts to my calendar</button><p class="hint" style="margin-top:8px">Do this again after the roster changes or a new month comes out.</p></div>`;
  return h}
 function makeIcs(){const k=me.id,ds=Object.keys(days).filter(d=>d>=TODAY&&months[d.slice(0,7)]&&(days[d].u.includes(k)||days[d].c.includes(k))).sort();
@@ -629,7 +634,7 @@ const LOG_CSS=`<style>
 </style>`;
 document.head.insertAdjacentHTML("beforeend",LOG_CSS);
 let logF="all",logP="";
-const RQT={swap:["🔄","Shift handover"],trade:["🔁","Shift trade"],cancel:["🚫","Cancel shift"],move:["↔️","Move shift"],open:["🙋","Open shift"],roster:["📝","Roster change"],publish:["📅","Publish month"],dayoff:["🌴","Day off"]};
+const RQT={leave:["🌴","Leave"],swap:["🔄","Shift handover"],trade:["🔁","Shift trade"],cancel:["🚫","Cancel shift"],move:["↔️","Move shift"],open:["🙋","Open shift"],roster:["📝","Roster change"],publish:["📅","Publish month"],dayoff:["🌴","Day off"]};
 function logKind(t){if(/signed up|to the team|a manager|no longer a manager|Marked as left|Brought back|Renamed|password/i.test(t))return["team",/signed up|to the team/i.test(t)?"👋":/manager/i.test(t)?"⭐":/left/i.test(t)?"🚪":"👤","Team"];
  if(/^(Published|Hid) /.test(t))return["roster","📅","Roster published"];if(/^Drafted /.test(t))return["roster","✨","Draft made"];if(/took the open/i.test(t))return["roster","🙋","Open shift taken"];
  return["roster","📝","Roster change"]}
@@ -693,7 +698,7 @@ function vFair(){loadFairRules();const{ppl,st,from,to,n}=fairStats();
 /* ----- staff (John) ----- */
 function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a),A=isAdm();
  const row=s=>{const a=acc[s.id],op=openPerson===s.id&&A&&(s.role!=="admin"||isOwner()),p=P[s.id];
-  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i>${s.role!=="admin"&&s.status==="active"&&newOn()?(()=>{const n0=new Date(),st=shiftStats(s.id,ymk(n0.getFullYear(),n0.getMonth())),un=(s.unavail||[]);return`<div class="em" style="color:var(--mut);font-size:12px">${st.total} shifts this month · ${money(st.total*DAY_RATE)}</div>`})():""}${A&&detList&&s.status==="active"&&(s.role!=="admin"||isOwner())?(()=>{const q=detList[s.id];return`<div style="font-size:12px" class="${q&&q.filled>=q.need?"st-approved":"st-pending"}">${q&&q.filled>=q.need?"✓ Payroll details done":q&&q.filled?`Payroll details: ${q.filled} of ${q.need}`:"Payroll details not filled in"}</div>`})():""}</div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
+  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i>${s.role!=="admin"&&s.status==="active"&&newOn()?(()=>{const n0=new Date(),st=shiftStats(s.id,ymk(n0.getFullYear(),n0.getMonth())),un=(s.unavail||[]);return`<div class="em" style="color:var(--mut);font-size:12px">${st.total} shifts this month · ${money(st.total*DAY_RATE)}</div>`})():""}${A&&s.status==="active"&&s.role!=="admin"&&leave[s.id]&&leave[s.id].start?`<div style="font-size:12px;color:#a9dbb0">🌴 ${f1(leave[s.id].available)} leave days · ${leave[s.id].taken} taken</div>`:""}${A&&detList&&s.status==="active"&&(s.role!=="admin"||isOwner())?(()=>{const q=detList[s.id];return`<div style="font-size:12px" class="${q&&q.filled>=q.need?"st-approved":"st-pending"}">${q&&q.filled>=q.need?"✓ Payroll details done":q&&q.filled?`Payroll details: ${q.filled} of ${q.need}`:"Payroll details not filled in"}</div>`})():""}</div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
   if(op)h+=`<div class="pp">${s.id!==me.id?`<button class="btn sm pri" data-a="det" data-id="${esc(s.id)}" style="margin-bottom:10px">Payroll details</button>`:""}<label class="lb">Name<input class="fld" id="rn_${esc(s.id)}" value="${esc(s.name)}"></label><button class="btn sm" data-a="rename" data-id="${esc(s.id)}">Save name</button>`+
    (s.role==="admin"?`<p class="hint">Change your own password under Account at the top.</p>`:
    (a?`<button class="btn sm" data-a="reset" data-id="${esc(s.id)}"${a.reset?" disabled":""}>${a.reset?"Reset sent":"Reset password"}</button><button class="btn sm" data-a="unlink" data-id="${esc(s.id)}">Remove login</button>`:"")+
@@ -1041,6 +1046,7 @@ function wzProblems(rows){const R=wzRules||defRules(),out=[],by={};rows.forEach(
   if(!r.xu&&r.u.length<R.needU[wd])out.push(`${lab(ds)}: ${V.u} needs ${R.needU[wd]}, has ${r.u.length}`);
   if(!r.xc&&r.c.length<R.needC[wd])out.push(`${lab(ds)}: ${V.c} needs ${R.needC[wd]}, has ${r.c.length}`);
   r.u.filter(k=>r.c.includes(k)).forEach(k=>out.push(`${lab(ds)}: ${nm(k)} is at both shops`))}
+ rows.forEach(r=>[...(r.xu?[]:r.u),...(r.xc?[]:r.c)].forEach(k=>{if(onLeave(k,r.ds))out.push(`${lab(r.ds)}: ${nm(k)} is on leave`)}));
  const{ppl,st}=wzStats(rows);ppl.forEach(k=>{if(st[k].run>R.maxRun)out.push(`${nm(k)} works ${st[k].run} days in a row (max ${R.maxRun})`)});return out}
 function wzFromGen(){closeOv();wz.rows=gen.res.rows.map(x=>({ds:x.ds,u:x.u,c:x.c,xu:false,xc:false}));wz.src="gen";wz.issues=gen.res.issues;wz.from=gen.from;wz.to=gen.to;wz.step=3;wz.checks={};render();window.scrollTo(0,0)}
 function wzFromCsv(text){const p=parseImport(text);wz.errs=p.errs;wz.rows=p.rows.filter(r=>r.ds>=wz.from&&r.ds<=wz.to);const outside=p.rows.length-wz.rows.length;if(outside)wz.errs.push(`${outside} day${outside===1?"":"s"} in the file fall outside ${lab(wz.from)} – ${lab(wz.to)}, skipped`);
@@ -1079,8 +1085,8 @@ async function wzSave(publish){const ym=ymk(wz.y,wz.m),rows=wz.rows,lbl=`${MN[wz
 
 
 /* ----- settings John + managers can change without code ----- */
-function applyCfg(c){CFG=c||{};const sh=CFG.shops||{};V={u:(sh.u||"").trim()||"Urban Haze",c:(sh.c||"").trim()||"Cannabi.ZA"};const r=+((CFG.pay||{}).rate);DAY_RATE=r>0?r:500}
-let setOpen=false;
+function applyCfg(c){CFG=c||{};LEAVE_AFTER_YEAR=!CFG.leave||CFG.leave.after_year!==false;const sh=CFG.shops||{};V={u:(sh.u||"").trim()||"Urban Haze",c:(sh.c||"").trim()||"Cannabi.ZA"};const r=+((CFG.pay||{}).rate);DAY_RATE=r>0?r:500}
+let setOpen=false,LEAVE_AFTER_YEAR=true;
 function vSettings(){const R=wzRules||defRules();if(!wzRules)wzRulesLoad().then(()=>{if(tab==="staff")render()});
  const sel=(k,i,n)=>`<select class="fld" style="margin:0;padding:4px 2px;width:100%" data-st="need" data-k="${k}" data-i="${i}">${[0,1,2,3,4].map(v=>`<option${v===n?" selected":""}>${v}</option>`).join("")}</select>`;
  return`<div class="card" style="padding:12px 14px"><div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-a="settog"><h2 style="margin:0">⚙️ SETTINGS</h2><span style="color:var(--gold);font-size:13px">${setOpen?"Hide ⌃":"Show ⌄"}</span></div>
@@ -1090,13 +1096,14 @@ function vSettings(){const R=wzRules||defRules();if(!wzRules)wzRulesLoad().then(
  <div class="gt">People needed per day</div><p class="hint" style="margin-top:-4px">Used to flag short-staffed days when you check a new roster.</p>
  <table style="width:100%;font-size:12.5px"><tr><td></td>${["Su","Mo","Tu","We","Th","Fr","Sa"].map(d=>`<td style="text-align:center">${d}</td>`).join("")}</tr>${[["needU",V.u],["needC",V.c]].map(([k,l])=>`<tr><td style="padding-right:6px;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l)}</td>${R[k].map((n,i)=>`<td>${sel(k,i,n)}</td>`).join("")}</tr>`).join("")}</table>
  <label class="lb" style="margin-top:10px">Most days in a row someone should work<select class="fld" id="st_run">${[3,4,5,6,7].map(v=>`<option${v===R.maxRun?" selected":""}>${v}</option>`).join("")}</select></label>
+ <div class="gt">Leave</div><label class="lb">Staff can book leave<select class="fld" id="st_leave"><option value="year"${LEAVE_AFTER_YEAR?" selected":""}>After their first year</option><option value="any"${LEAVE_AFTER_YEAR?"":" selected"}>As soon as they’ve built some up</option></select></label><p class="hint" style="margin-top:-4px">Either way, leave builds up from day one (1 day per 17 worked). That’s the law.</p>
  <button class="btn pri" data-a="setsave" style="margin-top:6px">Save settings</button>
  <div class="gt" style="margin-top:16px">Backup</div><button class="btn" data-a="backup">⬇️ Download the whole roster (CSV)</button>
  <p class="hint" style="margin:6px 0 0">Public holidays are worked out automatically every year. New staff: add them above, they sign up by picking their name.</p>`:""}</div>`}
 async function saveSettings(){const u=$("st_u").value.trim(),c=$("st_c").value.trim(),rate=Math.round(+$("st_rate").value);
  if(!u||!c){toast("Give both shops a name","bad");return}if(!(rate>0)){toast("Pay must be more than R0","bad");return}
  const R=JSON.parse(JSON.stringify(wzRules||defRules()));document.querySelectorAll("[data-st=need]").forEach(el=>R[el.dataset.k][+el.dataset.i]=+el.value);R.maxRun=+$("st_run").value;
- await guard(async()=>{await api.rpc("save_setting",{p_token:token,p_k:"shops",p_v:{u,c}});await api.rpc("save_setting",{p_token:token,p_k:"pay",p_v:{rate}});await api.rpc("save_setting",{p_token:token,p_k:"roster_rules",p_v:R});
+ await guard(async()=>{await api.rpc("save_setting",{p_token:token,p_k:"shops",p_v:{u,c}});await api.rpc("save_setting",{p_token:token,p_k:"pay",p_v:{rate}});await api.rpc("save_setting",{p_token:token,p_k:"leave",p_v:{after_year:$("st_leave").value==="year"}});await api.rpc("save_setting",{p_token:token,p_k:"roster_rules",p_v:R});
   wzRules=fullRules(R);await loadAll();render();toast("Settings saved ✓")})}
 function backupCsv(){const all=Object.keys(days).sort(),q=v=>`"${String(v).replace(/"/g,'""')}"`;const lines=[["Date","Day",V.u,V.c,"Published"].map(q).join(",")];
  all.forEach(ds=>{const g=days[ds];if(!filled(g))return;lines.push([ds,WDN[parse(ds).getDay()],g.xu?"Closed":g.u.map(nm).join("+"),g.xc?"Closed":g.c.map(nm).join("+"),months[ds.slice(0,7)]?"yes":"no"].map(q).join(","))});
@@ -1113,8 +1120,50 @@ function showJohnNew(){lsSet(JN_KEY,"1");const it=[["📅","New month roster","B
  ["🔔","Phone notifications","Requests, open shifts and a 7pm reminder before each shift. Swipe to clear."],
  ["📋","Cleaner Activity log","Filters for roster, requests and team, sorted by day."],
  ["🔒","Locked down","Staff can only change their own shifts, through requests."],
+ ["🌴","Leave tracker","Staff build up leave as they work (the law: 1 day per 17 worked). They request it, you approve. Settings: book after the first year, or any time."],
+ ["🎂","Team birthdays","Shown on the roster, with a buzz in the morning. Day and month only."],
  ["⭐","Managers","Managers can do everything you can."]];
  $("sh").innerHTML=`<h2>WHAT’S NEW, JOHN</h2><p class="hint" style="margin-top:-4px">Quick rundown of what’s been added.</p>`+it.map(([i,t,d])=>`<div style="display:flex;gap:12px;align-items:flex-start;margin:0 0 11px"><div style="flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:17px;background:rgba(200,165,106,.1);border:1px solid var(--gold3)">${i}</div><div><b style="font-size:14.5px">${t}</b><div class="hint" style="margin:1px 0 0;font-size:13px">${d}</div></div></div>`).join("")+`<button class="btn pri" data-fl="close" style="margin-top:4px">Got it</button>`;openOv()}
+
+
+/* ----- annual leave (BCEA: 1 day per 17 days worked; builds up from day one) ----- */
+let leave={};
+const leaveRange=r=>{const d=((r.extra||{}).days||[r.day]).slice().sort();return d.length===1?lab(d[0]):`${lab(d[0])} – ${lab(d[d.length-1])} (${d.length} days)`};
+const onLeave=(k,ds)=>reqs.some(r=>r.type==="leave"&&r.status==="approved"&&r.from_id===k&&((r.extra||{}).days||[]).includes(ds));
+const leaveOn=ds=>ACTIVE.filter(k=>SM[k]&&SM[k].status==="active"&&onLeave(k,ds));
+async function loadLeave(){if(!me)return;try{const L=await api.leaveSummary();leave={};(L||[]).forEach(x=>leave[x.person_id]=x);if(tab==="me"||tab==="staff")render()}catch(e){}}
+function mockLeave(){const t=TODAY,ppl=(me&&isPriv()?ACTIVE.filter(k=>SM[k]&&SM[k].role!=="admin"&&SM[k].status==="active"):[me.id]);return ppl.map(k=>{
+ const all=Object.keys(days).sort().filter(d=>{const g=days[d];return(!g.xu&&g.u.includes(k))||(!g.xc&&g.c.includes(k))});if(!all.length)return{person_id:k,start:null};
+ const st=all[0],worked=all.filter(d=>d<t).length,lv=reqs.filter(r=>r.type==="leave"&&r.status==="approved"&&r.from_id===k).flatMap(r=>(r.extra||{}).days||[]),paid=lv.filter(d=>d<t).length;
+ const acc=Math.round((worked+paid)/17*100)/100,sd=parse(st),bf=new Date(sd);bf.setFullYear(sd.getFullYear()+1);
+ return{person_id:k,start:st,worked,paid_leave:paid,accrued:acc,taken:lv.length,upcoming:lv.filter(d=>d>=t).length,available:Math.round((acc-lv.length)*100)/100,cycle_start:st,cycle_end:iso(new Date(bf.getTime()-864e5)),can_book_from:LEAVE_AFTER_YEAR?iso(bf):st}})}
+const f1=n=>(Math.round(n*10)/10).toFixed(1).replace(/\.0$/,"");
+function leaveCard(){const L=leave[me.id];if(me.role==="admin")return"";
+ if(!L)return`<div class="card"><h2>🌴 LEAVE</h2><p class="hint">Loading…</p></div>`;
+ if(!L.start)return`<div class="card"><h2>🌴 LEAVE</h2><p class="hint">Your leave starts building up once you have shifts on the roster. Add your first day at work in My details so it’s counted from the right date.</p></div>`;
+ const can=TODAY>=L.can_book_from,pend=reqs.filter(r=>r.type==="leave"&&r.status==="pending"&&r.from_id===me.id);
+ return`<div class="card"><h2>🌴 LEAVE</h2><div style="display:flex;align-items:baseline;gap:8px;margin:4px 0 2px"><b style="font-size:34px;color:var(--gold2);line-height:1">${f1(L.available)}</b><span class="hint" style="margin:0">days available</span></div>
+ <div class="pls" style="margin-top:8px"><div class="pl"><span>Built up so far</span><b>${f1(L.accrued)}</b></div><div class="pl"><span>Taken or booked</span><b>${L.taken}</b></div><div class="pl"><span>Days worked since ${lab(L.start)}</span><b>${L.worked}</b></div></div>
+ <p class="hint" style="margin-top:8px">You build up 1 day of leave for every 17 days you work, from your first day. Leave year: ${lab(L.cycle_start)} – ${lab(L.cycle_end)}.</p>
+ ${pend.length?`<div class="rs">Waiting for John: ${pend.map(leaveRange).join(", ")}</div>`:""}
+ ${can?`<button class="btn pri" data-a="lvreq">Request leave</button>`:`<div class="rs">You can book leave from <b>${lab(L.can_book_from)}</b>, after your first year. Your days keep building up until then.</div>`}</div>`}
+function showLeaveReq(){const L=leave[me.id]||{};$("sh").innerHTML=`<h2>REQUEST LEAVE</h2><p class="hint">You have <b style="color:var(--gold2)">${f1(L.available||0)} days</b> available. Pick the days you’d normally work.</p>
+ <div style="display:flex;gap:8px"><label class="lb">From<input class="fld" type="date" id="lv_f" min="${TODAY}"></label><label class="lb">To<input class="fld" type="date" id="lv_t" min="${TODAY}"></label></div>
+ <div id="lv_days" style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px"></div><div class="hint" id="lv_n"></div>
+ <textarea class="fld" id="lv_r" rows="2" placeholder="Anything John should know? (optional)"></textarea><div class="ferr" id="lv_e"></div>
+ <button class="btn pri" data-a="lvsend">Send to John</button><button class="o" data-fl="close">Cancel</button>`;openOv();
+ const draw=()=>{const f=$("lv_f").value,t=$("lv_t").value||f,box=$("lv_days");lvSel=lvSel||{};if(!f||t<f){box.innerHTML="";$("lv_n").textContent="";return}
+  const ds=[];for(let d=parse(f);iso(d)<=t&&ds.length<62;d.setDate(d.getDate()+1))ds.push(iso(d));
+  box.innerHTML=ds.map(d=>{const on=lvSel[d]!==false,w=working(d).has(me.id);return`<button class="btn sm${on?" pri":""}" style="width:auto;padding:6px 8px;font-size:12px" data-a="lvtog" data-d="${d}">${WDN[parse(d).getDay()]} ${parse(d).getDate()}${w?" •":""}</button>`}).join("");
+  const n=ds.filter(d=>lvSel[d]!==false).length;$("lv_n").innerHTML=`<b>${n} day${n===1?"":"s"}</b> of leave. Tap a day to leave it out (e.g. your usual day off). • = you’re on the roster.${n>(L.available||0)?`<br><span style="color:#e2786a">That’s more than you have built up. John can still say yes, but it may be unpaid.</span>`:""}`};
+ lvSel={};$("lv_f").onchange=()=>{if(!$("lv_t").value||$("lv_t").value<$("lv_f").value)$("lv_t").value=$("lv_f").value;draw()};$("lv_t").onchange=draw;window._lvDraw=draw}
+let lvSel={};
+async function sendLeave(){const f=$("lv_f").value,t=$("lv_t").value||f;if(!f){$("lv_e").textContent="Pick your first day.";return}
+ const ds=[];for(let d=parse(f);iso(d)<=t;d.setDate(d.getDate()+1))if(lvSel[iso(d)]!==false)ds.push(iso(d));if(!ds.length){$("lv_e").textContent="Pick at least one day.";return}
+ if(ds[0]<TODAY){$("lv_e").textContent="Leave has to be in the future.";return}
+ const why=($("lv_r").value||"").trim();
+ await guard(async()=>{const r=await api.addRequest({type:"leave",day:ds[0],v:"u",from_id:me.id,to_id:null,by_id:me.id,reason:why,needs_john:true,extra:{days:ds}});
+  await notify(["admin"],`${me.name} asked for leave: ${leaveRange(r)}${why?". "+why:""}`);closeOv();await loadAll();render();toast("Sent to John ✓")})}
 
 /* ----- bell + account menu ----- */
 
@@ -1214,6 +1263,9 @@ document.addEventListener("click",async e=>{
  if(x==="bell")return showBell();
  if(x==="logf"){logF=a.dataset.k;return render()}
  if(x==="fairtog"){fairOpen=!fairOpen;return render()}
+ if(x==="lvreq"){if(!leave[me.id])await loadLeave();return showLeaveReq()}
+ if(x==="lvtog"){lvSel[a.dataset.d]=lvSel[a.dataset.d]===false;window._lvDraw&&window._lvDraw();return}
+ if(x==="lvsend")return sendLeave();
  if(x==="settog"){setOpen=!setOpen;return render()}
  if(x==="setsave")return saveSettings();
  if(x==="backup")return backupCsv();
