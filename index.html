@@ -191,7 +191,7 @@ const PUSH_KEY = "BLVLkRVjCSWxr5kmv9mrRQHQDpMqqKkPTzGu2KVmdZO50WmZMgfNdnbKaGr75q
 
 /* ===== BASICS ===== */
 const PAL=[["#c8a56a","#1a1300"],["#f3eedd","#1a1a1a"],["#d79a82","#2a120b"],["#b07d3a","#140c02"],["#3a3935","#bdb7a6"],["#9db89a","#0f1a0e"],["#8fb3c9","#0b1620"],["#b58bb0","#1d0f1b"],["#c0714a","#1d0c04"],["#d9c9a0","#1c1608"],["#8a93a6","#0d121b"]];
-const V={u:"Urban Haze",c:"Cannabi.ZA"};
+let V={u:"Urban Haze",c:"Cannabi.ZA"};
 const $=id=>document.getElementById(id);
 const pad=n=>String(n).padStart(2,"0");
 const iso=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
@@ -315,7 +315,7 @@ function mockBackend(seed){
  return{
   _state:S,
   rpc:async(f,a)=>{await sleep(15);if(!R[f])fail("Unknown function "+f);return cl(R[f](a||{}))},
-  async loadAll(meId){await sleep(10);S.ann=S.ann||[];return cl({ann:S.ann.filter(a=>a.active).map(a=>({...a,read_by:(S.annr||[]).filter(r=>r.ann_id===a.id).map(r=>r.person_id)})).sort((a,b)=>a.at<b.at?1:-1),people:S.people.slice().sort((a,b)=>a.sort-b.sort),days:S.days,months:S.months,requests:S.requests.slice().sort((a,b)=>a.created_at<b.created_at?1:-1),log:S.log.slice().sort((a,b)=>b.id-a.id).slice(0,400),notes:S.notes.filter(n=>n.to_id===meId).sort((a,b)=>b.id-a.id).slice(0,60)})},
+  async loadAll(meId){await sleep(10);S.ann=S.ann||[];return cl({cfg:{shops:(S.settings||{}).shops||null,pay:(S.settings||{}).pay||null},ann:S.ann.filter(a=>a.active).map(a=>({...a,read_by:(S.annr||[]).filter(r=>r.ann_id===a.id).map(r=>r.person_id)})).sort((a,b)=>a.at<b.at?1:-1),people:S.people.slice().sort((a,b)=>a.sort-b.sort),days:S.days,months:S.months,requests:S.requests.slice().sort((a,b)=>a.created_at<b.created_at?1:-1),log:S.log.slice().sort((a,b)=>b.id-a.id).slice(0,400),notes:S.notes.filter(n=>n.to_id===meId).sort((a,b)=>b.id-a.id).slice(0,60)})},
   people:async()=>cl(S.people.slice().sort((a,b)=>a.sort-b.sort)),
   getDay:async ds=>cl(S.days.find(d=>d.day===ds)||null),
   async upsertDays(rows){rows.forEach(r=>{const i=S.days.findIndex(d=>d.day===r.day);const v={...(i>=0?S.days[i]:{u:[],c:[],ou:[],oc:[],xu:false,xc:false}),...cl(r),updated_at:nowI()};if(i>=0)S.days[i]=v;else S.days.push(v)});changed("days")},
@@ -396,7 +396,7 @@ async function signOut(){try{const ep=await pushEndpoint();if(ep&&token)await ap
 /* ===== DATA ===== */
 async function loadAll(pid){const d=await api.loadAll(pid||(me&&me.id));
  people=d.people;buildP();days={};d.days.forEach(r=>{days[r.day]={u:r.u||[],c:r.c||[],ou:r.ou||[],oc:r.oc||[],xu:!!r.xu,xc:!!r.xc}});
- months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes;anns=d.ann||[]}
+ months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes;anns=d.ann||[];applyCfg(d.cfg||{})}
 async function loadAccounts(){if(!isPriv())return;try{accounts=await api.rpc("list_accounts",{p_token:token});if(tab==="staff")render()}catch(e){accounts=null}try{detList={};(await api.rpc("list_details",{p_token:token})).forEach(d=>detList[d.person_id]=d);if(tab==="staff")render()}catch(e){detList=null}}
 async function loadMyDet(){try{myDet=await api.rpc("my_details_status",{p_token:token});render()}catch(e){myDet=null}}
 const payDue=()=>me&&me.role!=="admin"&&myDet&&myDet.filled<myDet.need;
@@ -424,13 +424,13 @@ function render(){if(!me)return;sbxBar();
  const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isOwner()||!newOn()?[]:[["me","Me"]]),...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
  if(!T.some(t=>t[0]===tab)&&!(tab==="new"&&wz&&isPriv()))tab="roster";
  $("tabs").innerHTML=T.map(([k,t])=>`<button data-a="tab" data-k="${k}" class="${tab===k?"on":""}">${IC[k]}<span>${t}</span></button>`).join("");
- $("view").innerHTML=tab==="new"?vWiz():tab==="roster"?vRoster():tab==="req"?vReq():tab==="me"?vMe():tab==="staff"?(isPriv()?vFair():"")+vStaff():vLog();
+ $("view").innerHTML=tab==="new"?vWiz():tab==="roster"?vRoster():tab==="req"?vReq():tab==="me"?vMe():tab==="staff"?(isPriv()?vFair()+vSettings():"")+vStaff():vLog();
  if(animNext){const v=$("view");v.classList.remove("in");void v.offsetWidth;v.classList.add("in");animNext=false}
  const on=document.querySelector("#strip .on"),st=$("strip");if(on&&st)st.scrollLeft=on.offsetLeft-st.clientWidth/2+on.clientWidth/2;
  if(goToday&&tab==="roster"){goToday=false;const t=document.querySelector("tr.today");if(t)setTimeout(()=>t.scrollIntoView({block:"center"}),30)}}
 
 /* ----- roster ----- */
-const DAY_RATE=500;const money=n=>"R"+Math.round(n).toLocaleString("en-ZA");
+let DAY_RATE=500,CFG={};const money=n=>"R"+Math.round(n).toLocaleString("en-ZA");
 const DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 const plusMonth=ds=>{const d=parse(ds);const t=new Date(d.getFullYear(),d.getMonth()+1,d.getDate());if(t.getDate()!==d.getDate())t.setDate(0);return iso(t)};
 const dayOffOk=(k,ds)=>reqs.some(r=>r.type==="dayoff"&&r.status==="approved"&&r.from_id===k&&r.day===ds);
@@ -475,7 +475,7 @@ function vRoster(){
  h+=`<p class="hint">${editMode?(isMgr()?"Tap any day to set who works. Your changes go to John to approve.":"Tap any day to set who works. This is the official roster."):isMgr()?"Tap any shift to ask for a change. Swaps of your own shift go to the other person. Anything else goes to John.":isAdm()?"Tap any shift to change it. Your changes apply straight away and everyone’s told.":"Tap one of your shifts to ask someone to take it, or to ask John to cancel or move it."}</p>`;
  if(!isPriv()&&!isPub)return h+`<div class="card"><div class="empty">John hasn’t published ${MN[m]} ${y} yet.</div></div>`;
  if(!has&&!editMode)return h+`<div class="card"><div class="empty">No shifts for ${MN[m]} ${y} yet.${isAdm()?"<br>Tap “Edit month” to add them.":"<br>John will add them soon."}</div></div>`;
- h+=`<div class="w"><table class="${editMode?"ed":""}"><thead><tr><th>Date</th><th>Urban Haze</th><th>Cannabi.ZA</th></tr></thead><tbody>`;
+ h+=`<div class="w"><table class="${editMode?"ed":""}"><thead><tr><th>Date</th><th>${esc(V.u)}</th><th>${esc(V.c)}</th></tr></thead><tbody>`;
  dates.forEach((ds,j)=>{const d=parse(ds),dow=d.getDay();
   if(mineOnly&&!isAdm()&&!working(ds).has(me.id))return;
   if(dow===1||j===0)h+=`<tr class="wk"><td colspan="3">Week of ${d.getDate()} ${M[d.getMonth()]}</td></tr>`;
@@ -644,8 +644,12 @@ function vLog(){const A=isPriv(),myName=me.name,mine=t=>new RegExp("\\b"+myName.
 
 
 /* ----- fairness stats (John + managers only) ----- */
-const HOLS={"2026-01-01":"New Year’s Day","2026-03-21":"Human Rights Day","2026-04-03":"Good Friday","2026-04-06":"Family Day","2026-04-27":"Freedom Day","2026-05-01":"Workers’ Day","2026-06-16":"Youth Day","2026-08-10":"Women’s Day (observed)","2026-09-24":"Heritage Day","2026-12-16":"Day of Reconciliation","2026-12-25":"Christmas Day","2026-12-26":"Day of Goodwill",
- "2027-01-01":"New Year’s Day","2027-03-22":"Human Rights Day (observed)","2027-03-26":"Good Friday","2027-03-29":"Family Day","2027-04-27":"Freedom Day","2027-05-01":"Workers’ Day","2027-06-16":"Youth Day","2027-08-09":"Women’s Day","2027-09-24":"Heritage Day","2027-12-16":"Day of Reconciliation","2027-12-25":"Christmas Day","2027-12-27":"Day of Goodwill (observed)"};
+const HOLS=new Proxy({},{get:(o,d)=>{if(typeof d!=="string")return undefined;const y=+d.slice(0,4);if(!y)return undefined;if(!o["_"+y])Object.assign(o,saHols(y),{["_"+y]:1});return o[d]}});
+function saHols(y){const e=(()=>{const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e2=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e2+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=((h+l-7*m+114)%31)+1;return new Date(y,mo-1,da)})();
+ const add=(dt,n)=>{const x=new Date(dt);x.setDate(x.getDate()+n);return x},out={},put=(dt,nm,obs)=>{out[iso(dt)]=nm;if(obs&&dt.getDay()===0)out[iso(add(dt,1))]=nm+" (observed)"};
+ [[0,1,"New Year’s Day"],[2,21,"Human Rights Day"],[3,27,"Freedom Day"],[4,1,"Workers’ Day"],[5,16,"Youth Day"],[7,9,"National Women’s Day"],[8,24,"Heritage Day"],[11,16,"Day of Reconciliation"],[11,25,"Christmas Day"],[11,26,"Day of Goodwill"]].forEach(([m,d,n])=>put(new Date(y,m,d),n,true));
+ put(add(e,-2),"Good Friday");put(add(e,1),"Family Day");return out}
+
 let fairP="month",fairRules=null,fairOpen=false;
 async function loadFairRules(){if(fairRules!==null)return;fairRules={};try{const r=await api.rpc("get_setting",{p_token:token,p_k:"roster_rules"});fairRules=(r&&r.people)||{};if(tab==="staff")render()}catch(e){}}
 function fairStats(){const n=new Date(),ym=ymk(n.getFullYear(),n.getMonth());let from,to;
@@ -658,7 +662,7 @@ function fairStats(){const n=new Date(),ym=ymk(n.getFullYear(),n.getMonth());let
   if(inU||inC){q.shifts++;if(wd===0||wd===6)q.we++;if(HOLS[d])q.hol++;if(inC)q.cz++;const prev=q._last&&(parse(d)-parse(q._last))/864e5===1;q._r=prev?q._r+1:1;q.run=Math.max(q.run,q._r);q._last=d}})});
  return{ppl,st,from,to,n:ds.length}}
 function fairScore(ppl,st,part){const full=ppl.filter(k=>!part(k));if(full.length<2)return{score:100,why:[]};
- const W={shifts:[2,6],we:[1,9],hol:[1,8],cz:[2,4]},L={shifts:"shifts",we:"weekend shifts",hol:"public holidays",cz:"Cannabi.ZA shifts"};let pen=0;const why=[];
+ const W={shifts:[2,6],we:[1,9],hol:[1,8],cz:[2,4]},L={shifts:"shifts",we:"weekend shifts",hol:"public holidays",cz:V.c+" shifts"};let pen=0;const why=[];
  Object.keys(W).forEach(k=>{const[tol,w]=W[k],v=full.map(p=>st[p][k]),hi=Math.max(...v),lo=Math.min(...v),d=hi-lo-tol;if(d>0){pen+=d*w;why.push({p:d*w,t:`${nm(full.find(p=>st[p][k]===hi))} has ${hi-lo} more ${L[k]} than ${nm(full.find(p=>st[p][k]===lo))}`})}});
  const mr=Math.max(...full.map(p=>st[p].run));if(mr>5){pen+=(mr-5)*8;why.push({p:(mr-5)*8,t:`${nm(full.find(p=>st[p].run===mr))} works ${mr} days in a row`})}
  why.sort((x,y)=>y.p-x.p);return{score:Math.max(0,Math.round(100-pen)),why:why.map(x=>x.t)}}
@@ -752,10 +756,10 @@ function showImport(){const n=imp.rows.length,e=imp.errs;imp.label=`Imported ${n
  (e.length?`<div class="errl">${e.slice(0,8).map(x=>`<div>${esc(x)}</div>`).join("")}${e.length>8?`<div>…and ${e.length-8} more</div>`:""}</div>`:"")+
  `<p class="hint">This sets those days in the official roster. Days that aren’t in the file stay as they are. Columns: Date, Urban Haze, Cannabi.ZA. Put two people as Hardus+Levi, or write Closed.</p><div style="display:flex;gap:8px"><button class="btn pri" style="flex:1;width:auto" data-a="fillgo"${n?"":" disabled"}>${isMgr()?"Send to John":"Import "+n+" day"+(n===1?"":"s")}</button><button class="btn" style="flex:1" data-fl="close">Cancel</button></div>`;openOv()}
 function saveFile(name,text,mime){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
-function csvOut(){const rows=[["Date","Urban Haze","Cannabi.ZA"]];monthDates(view.y,view.m).forEach(ds=>{const d=G(ds),f=v=>d["x"+v]?"Closed":d[v].map(nm).join("+");rows.push([ds,f("u"),f("c")])});
+function csvOut(){const rows=[["Date",V.u,V.c]];monthDates(view.y,view.m).forEach(ds=>{const d=G(ds),f=v=>d["x"+v]?"Closed":d[v].map(nm).join("+");rows.push([ds,f("u"),f("c")])});
  saveFile("urban-haze-roster-"+ymk(view.y,view.m)+".csv","﻿"+rows.map(r=>r.map(x=>`"${x}"`).join(",")).join("\r\n"),"text/csv")}
 function printMonth(){const y=view.y,m=view.m,rows=monthDates(y,m).map(ds=>{const d=G(ds),f=v=>d["x"+v]?"Closed":d[v].map(nm).join(" + ")||"–";return`<tr${parse(ds).getDay()%6===0?' style="background:#f4efe3"':""}><td>${lab(ds)}</td><td>${esc(f("u"))}</td><td>${esc(f("c"))}</td></tr>`}).join("");
- const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Roster ${MN[m]} ${y}</title><style>body{font:13px Arial,sans-serif;margin:24px;color:#111}h1{font:700 20px Georgia,serif;letter-spacing:.1em;margin:0 0 4px}p{color:#666;margin:0 0 14px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}th{background:#111;color:#d9b878}</style></head><body><h1>URBAN HAZE · ROSTER</h1><p>${MN[m]} ${y} · printed ${new Date().toLocaleDateString()}</p><table><tr><th>Date</th><th>Urban Haze</th><th>Cannabi.ZA</th></tr>${rows}</table><script>window.onload=()=>setTimeout(()=>print(),200)<\/script></body></html>`;
+ const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Roster ${MN[m]} ${y}</title><style>body{font:13px Arial,sans-serif;margin:24px;color:#111}h1{font:700 20px Georgia,serif;letter-spacing:.1em;margin:0 0 4px}p{color:#666;margin:0 0 14px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}th{background:#111;color:#d9b878}</style></head><body><h1>URBAN HAZE · ROSTER</h1><p>${MN[m]} ${y} · printed ${new Date().toLocaleDateString()}</p><table><tr><th>Date</th><th>${esc(V.u)}</th><th>${esc(V.c)}</th></tr>${rows}</table><script>window.onload=()=>setTimeout(()=>print(),200)<\/script></body></html>`;
  const w=window.open("","_blank");if(w){w.document.write(html);w.document.close()}else saveFile("roster-"+ymk(y,m)+".html",html,"text/html")}
 
 /* ----- install as an app ----- */
@@ -999,7 +1003,7 @@ function drawGenResult(){const R=gen.res,inp=gen.inp,cnt={},cz={},we={};inp.peop
  const issues=R.issues.map(t=>t.replace(/^(\w+) /,(m,id)=>(SM[id]?SM[id].name:id)+" ").replace(/(\d{4}-\d{2}-\d{2})/g,d=>lab(d)));
  $("sh").innerHTML=`<h2>YOUR DRAFT</h2>${issues.length?`<div class="rs" style="border-color:#c0574b"><b>Couldn’t fit every rule:</b><br>${issues.slice(0,8).map(esc).join("<br>")}<br><span class="hint">Try another, or loosen a rule.</span></div>`:`<p class="hint">✓ Every rule fits.</p>`}
  <div class="w" style="margin:10px 0"><table style="font-size:13px"><thead><tr><th>Name</th><th>Shifts</th><th>CZ</th><th>Weekends</th><th>Pay</th></tr></thead><tbody>${inp.people.map(p=>`<tr><td>${esc(nm(p.id))}</td><td>${cnt[p.id]}</td><td>${cz[p.id]}</td><td>${we[p.id]}</td><td>${money(cnt[p.id]*DAY_RATE)}</td></tr>`).join("")}</tbody></table></div>
- <div class="w"><table style="font-size:13px"><thead><tr><th>Date</th><th>Urban Haze</th><th>Cannabi.ZA</th></tr></thead><tbody>${R.rows.map((x,i)=>`<tr${inp.wd[i]===0||inp.wd[i]===6?' style="background:rgba(200,165,106,.07)"':""}><td>${WDN[inp.wd[i]]} ${parse(x.ds).getDate()}</td><td>${x.u.map(k=>esc(nm(k))).join(", ")||"—"}</td><td>${x.c.map(k=>esc(nm(k))).join(", ")||"—"}</td></tr>`).join("")}</tbody></table></div>
+ <div class="w"><table style="font-size:13px"><thead><tr><th>Date</th><th>${esc(V.u)}</th><th>${esc(V.c)}</th></tr></thead><tbody>${R.rows.map((x,i)=>`<tr${inp.wd[i]===0||inp.wd[i]===6?' style="background:rgba(200,165,106,.07)"':""}><td>${WDN[inp.wd[i]]} ${parse(x.ds).getDate()}</td><td>${x.u.map(k=>esc(nm(k))).join(", ")||"—"}</td><td>${x.c.map(k=>esc(nm(k))).join(", ")||"—"}</td></tr>`).join("")}</tbody></table></div>
  <p class="hint">${months[gen.from.slice(0,7)]?`<b style="color:var(--gold2)">This month is published.</b> Staff will see the new roster straight away and get told about changes.`:`It goes in as a <b>draft</b>. Staff can’t see it until you publish.`}</p>
  <button class="btn pri" data-a="genuse">Use this draft</button><div style="display:flex;gap:8px;margin-top:8px"><button class="btn" style="flex:1" data-a="genagain">↻ Try another</button><button class="btn" style="flex:1" data-a="genback">Change rules</button></div><button class="o" data-fl="close">Cancel</button>`;$("sh").scrollTop=0}
 async function genUse(){const rows=gen.res.rows.map(x=>({ds:x.ds,u:x.u,c:x.c,xu:false,xc:false}));const yms=[...new Set(rows.map(r=>r.ds.slice(0,7)))];
@@ -1024,8 +1028,8 @@ function wzStats(rows){const ppl=ACTIVE.filter(k=>SM[k]&&SM[k].status==="active"
 function wzProblems(rows){const R=wzRules||defRules(),out=[],by={};rows.forEach(r=>by[r.ds]=r);
  for(let d=parse(wz.from);iso(d)<=wz.to;d.setDate(d.getDate()+1)){const ds=iso(d),r=by[ds],wd=d.getDay();
   if(!r){out.push(`${lab(ds)}: no shifts at all`);continue}
-  if(!r.xu&&r.u.length<R.needU[wd])out.push(`${lab(ds)}: Urban Haze needs ${R.needU[wd]}, has ${r.u.length}`);
-  if(!r.xc&&r.c.length<R.needC[wd])out.push(`${lab(ds)}: Cannabi.ZA needs ${R.needC[wd]}, has ${r.c.length}`);
+  if(!r.xu&&r.u.length<R.needU[wd])out.push(`${lab(ds)}: ${V.u} needs ${R.needU[wd]}, has ${r.u.length}`);
+  if(!r.xc&&r.c.length<R.needC[wd])out.push(`${lab(ds)}: ${V.c} needs ${R.needC[wd]}, has ${r.c.length}`);
   r.u.filter(k=>r.c.includes(k)).forEach(k=>out.push(`${lab(ds)}: ${nm(k)} is at both shops`))}
  const{ppl,st}=wzStats(rows);ppl.forEach(k=>{if(st[k].run>R.maxRun)out.push(`${nm(k)} works ${st[k].run} days in a row (max ${R.maxRun})`)});return out}
 function wzFromGen(){closeOv();wz.rows=gen.res.rows.map(x=>({ds:x.ds,u:x.u,c:x.c,xu:false,xc:false}));wz.src="gen";wz.issues=gen.res.issues;wz.from=gen.from;wz.to=gen.to;wz.step=3;wz.checks={};render();window.scrollTo(0,0)}
@@ -1039,7 +1043,7 @@ function vWiz(){if(!wz)return"";const T=`${MN[wz.m]} ${wz.y}`,dots=`<div class="
   ${have?`<div class="wz-w">${have} day${have===1?"":"s"} in these dates already ${have===1?"has":"have"} shifts${pub?" and staff can already see this month":""}. Carrying on will replace them.</div>`:""}
   <button class="btn pri" data-a="wznext">Next ›</button></div>`}
  if(wz.step===2)return head("HOW DO YOU WANT TO MAKE IT?",`${lab(wz.from)} – ${lab(wz.to)}`)+`
-  <button class="wz-o" data-a="wzcsv"><span class="i">📄</span><span><b>Upload a CSV file</b><div class="hint">Columns: Date, Urban Haze, Cannabi.ZA. Names joined with + (e.g. Levi + Pieter).</div></span></button>
+  <button class="wz-o" data-a="wzcsv"><span class="i">📄</span><span><b>Upload a CSV file</b><div class="hint">Columns: Date, ${esc(V.u)}, ${esc(V.c)}. Names joined with + (e.g. Levi + Pieter).</div></span></button>
   <button class="wz-o" data-a="wzhand"><span class="i">✍️</span><span><b>Fill it in by hand</b><div class="hint">Opens the month in edit mode. Come back with “Review &amp; publish” when you’re done.</div></span></button></div>`;
  const rows=wz.rows||[],{ppl,st}=wzStats(rows),part=k=>wzRules&&wzRules.people[k]&&wzRules.people[k].target!=null,{score,why}=fairScore(ppl,st,part);
  const probs=wzProblems(rows).concat((wz.issues||[]).map(t=>t.replace(/^(\w+) /,(m,id)=>(SM[id]?SM[id].name:id)+" ").replace(/(\d{4}-\d{2}-\d{2})/g,d=>lab(d))));
@@ -1050,7 +1054,7 @@ function vWiz(){if(!wz)return"";const T=`${MN[wz.m]} ${wz.y}`,dots=`<div class="
  if(wz.step===3)return head("CHECK THE ROSTER",`${T}: ${lab(wz.from)} – ${lab(wz.to)} · ${wz.src==="gen"?"made with the rules":wz.src==="csv"?"from your CSV":"as it is now"}`)+fairBox
   +(uniq.length?`<div class="wz-w"><b>Check these:</b><br>${uniq.slice(0,10).map(esc).join("<br>")}${uniq.length>10?`<br>…and ${uniq.length-10} more`:""}</div>`:`<div class="wz-ok">✓ Every day is covered and every rule fits.</div>`)
   +(wz.errs&&wz.errs.length?`<div class="wz-w"><b>Skipped from the file:</b><br>${wz.errs.slice(0,6).map(esc).join("<br>")}</div>`:"")
-  +tbl+`<div class="w" style="margin-top:10px"><table style="font-size:13px"><thead><tr><th>Date</th><th>Urban Haze</th><th>Cannabi.ZA</th></tr></thead><tbody>${rows.map(x=>{const wd=parse(x.ds).getDay();return`<tr${wd===0||wd===6?' style="background:rgba(200,165,106,.07)"':""}><td>${WDN[wd]} ${parse(x.ds).getDate()}${HOLS[x.ds]?" 🎉":""}</td><td>${x.xu?"Closed":x.u.map(k=>esc(nm(k))).join(", ")||"—"}</td><td>${x.xc?"Closed":x.c.map(k=>esc(nm(k))).join(", ")||"—"}</td></tr>`}).join("")}</tbody></table></div>
+  +tbl+`<div class="w" style="margin-top:10px"><table style="font-size:13px"><thead><tr><th>Date</th><th>${esc(V.u)}</th><th>${esc(V.c)}</th></tr></thead><tbody>${rows.map(x=>{const wd=parse(x.ds).getDay();return`<tr${wd===0||wd===6?' style="background:rgba(200,165,106,.07)"':""}><td>${WDN[wd]} ${parse(x.ds).getDate()}${HOLS[x.ds]?" 🎉":""}</td><td>${x.xu?"Closed":x.u.map(k=>esc(nm(k))).join(", ")||"—"}</td><td>${x.xc?"Closed":x.c.map(k=>esc(nm(k))).join(", ")||"—"}</td></tr>`}).join("")}</tbody></table></div>
   <button class="btn pri" data-a="wznext" style="margin-top:12px">Looks good, next ›</button>
   <div style="display:flex;gap:8px;margin-top:8px">${wz.src==="gen"?`<button class="btn" style="flex:1" data-a="wzagain">↻ Try another</button>`:""}<button class="btn" style="flex:1" data-a="wzedit">✎ Change days</button></div></div>`;
  const C=[["dates",`The dates are right: ${lab(wz.from)} – ${lab(wz.to)}`],["people","I’ve checked everyone’s shifts and days off"],["probs",uniq.length?`I’ve seen the ${uniq.length} thing${uniq.length===1?"":"s"} flagged and I’m OK with ${uniq.length===1?"it":"them"}`:"Every day is covered"],["tell","Everyone gets a notification that the roster is out"]];
@@ -1062,6 +1066,31 @@ async function wzSave(publish){const ym=ymk(wz.y,wz.m),rows=wz.rows,lbl=`${MN[wz
   if(wz.src!=="existing")await writeDays(rows,lbl);
   if(publish){await api.addLog(me.id,`Published ${MN[wz.m]} ${wz.y} for staff`);await notify(ACTIVE,`The ${MN[wz.m]} ${wz.y} roster is out. Check your shifts.`)}
   await loadAll();const v={y:wz.y,m:wz.m};wz=null;tab="roster";view=v;editMode=false;render();window.scrollTo(0,0);toast(publish?"Published ✓ Everyone’s been told":"Saved as a draft ✓ Staff can’t see it yet")})}
+
+
+/* ----- settings John + managers can change without code ----- */
+function applyCfg(c){CFG=c||{};const sh=CFG.shops||{};V={u:(sh.u||"").trim()||"Urban Haze",c:(sh.c||"").trim()||"Cannabi.ZA"};const r=+((CFG.pay||{}).rate);DAY_RATE=r>0?r:500}
+let setOpen=false;
+function vSettings(){const R=wzRules||defRules();if(!wzRules)wzRulesLoad().then(()=>{if(tab==="staff")render()});
+ const sel=(k,i,n)=>`<select class="fld" style="margin:0;padding:4px 2px;width:100%" data-st="need" data-k="${k}" data-i="${i}">${[0,1,2,3,4].map(v=>`<option${v===n?" selected":""}>${v}</option>`).join("")}</select>`;
+ return`<div class="card" style="padding:12px 14px"><div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-a="settog"><h2 style="margin:0">⚙️ SETTINGS</h2><span style="color:var(--gold);font-size:13px">${setOpen?"Hide ⌃":"Show ⌄"}</span></div>
+ ${setOpen?`<p class="hint" style="margin-top:8px">Change these any time. They apply everywhere straight away.</p>
+ <div class="gt">Shop names</div><div style="display:flex;gap:8px"><label class="lb">Shop 1<input class="fld" id="st_u" value="${esc(V.u)}" maxlength="30"></label><label class="lb">Shop 2<input class="fld" id="st_c" value="${esc(V.c)}" maxlength="30"></label></div>
+ <div class="gt">Pay</div><label class="lb">Rand per shift (day)<input class="fld" id="st_rate" type="number" inputmode="numeric" min="1" value="${DAY_RATE}"></label>
+ <div class="gt">People needed per day</div><p class="hint" style="margin-top:-4px">Used to flag short-staffed days when you check a new roster.</p>
+ <table style="width:100%;font-size:12.5px"><tr><td></td>${["Su","Mo","Tu","We","Th","Fr","Sa"].map(d=>`<td style="text-align:center">${d}</td>`).join("")}</tr>${[["needU",V.u],["needC",V.c]].map(([k,l])=>`<tr><td style="padding-right:6px;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l)}</td>${R[k].map((n,i)=>`<td>${sel(k,i,n)}</td>`).join("")}</tr>`).join("")}</table>
+ <label class="lb" style="margin-top:10px">Most days in a row someone should work<select class="fld" id="st_run">${[3,4,5,6,7].map(v=>`<option${v===R.maxRun?" selected":""}>${v}</option>`).join("")}</select></label>
+ <button class="btn pri" data-a="setsave" style="margin-top:6px">Save settings</button>
+ <div class="gt" style="margin-top:16px">Backup</div><button class="btn" data-a="backup">⬇️ Download the whole roster (CSV)</button>
+ <p class="hint" style="margin:6px 0 0">Public holidays are worked out automatically every year. New staff: add them above, they sign up by picking their name.</p>`:""}</div>`}
+async function saveSettings(){const u=$("st_u").value.trim(),c=$("st_c").value.trim(),rate=Math.round(+$("st_rate").value);
+ if(!u||!c){toast("Give both shops a name","bad");return}if(!(rate>0)){toast("Pay must be more than R0","bad");return}
+ const R=JSON.parse(JSON.stringify(wzRules||defRules()));document.querySelectorAll("[data-st=need]").forEach(el=>R[el.dataset.k][+el.dataset.i]=+el.value);R.maxRun=+$("st_run").value;
+ await guard(async()=>{await api.rpc("save_setting",{p_token:token,p_k:"shops",p_v:{u,c}});await api.rpc("save_setting",{p_token:token,p_k:"pay",p_v:{rate}});await api.rpc("save_setting",{p_token:token,p_k:"roster_rules",p_v:R});
+  wzRules=fullRules(R);await loadAll();render();toast("Settings saved ✓")})}
+function backupCsv(){const all=Object.keys(days).sort(),q=v=>`"${String(v).replace(/"/g,'""')}"`;const lines=[["Date","Day",V.u,V.c,"Published"].map(q).join(",")];
+ all.forEach(ds=>{const g=days[ds];if(!filled(g))return;lines.push([ds,WDN[parse(ds).getDay()],g.xu?"Closed":g.u.map(nm).join("+"),g.xc?"Closed":g.c.map(nm).join("+"),months[ds.slice(0,7)]?"yes":"no"].map(q).join(","))});
+ const b=new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`roster-backup-${TODAY}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);toast("Backup downloaded ✓")}
 
 /* ----- bell + account menu ----- */
 
@@ -1135,7 +1164,7 @@ document.addEventListener("click",async e=>{
  if(ea&&ed){const x=ea.dataset.ea;
   if(x==="tog"){const v=ea.dataset.v,k=ea.dataset.k,a=ed[v];a.includes(k)?a.splice(a.indexOf(k),1):a.push(k);drawEditor()}
   else if(x==="cl"){ed["x"+ea.dataset.v]=!ed["x"+ea.dataset.v];drawEditor()}
-  else if(x==="save"){const r={...ed};await saveDays([r],`Set ${lab(r.ds)}: Urban Haze ${r.xu?"closed":r.u.map(nm).join(" + ")||"nobody"} · Cannabi.ZA ${r.xc?"closed":r.c.map(nm).join(" + ")||"nobody"}`)}
+  else if(x==="save"){const r={...ed};await saveDays([r],`Set ${lab(r.ds)}: ${V.u} ${r.xu?"closed":r.u.map(nm).join(" + ")||"nobody"} · ${V.c} ${r.xc?"closed":r.c.map(nm).join(" + ")||"nobody"}`)}
   else if(x==="close")closeOv();return}
  const fl=e.target.closest("[data-fl]");
  if(fl){const x=fl.dataset.fl;if(x==="close")closeOv();else if(x==="mode"){flow.mode=fl.dataset.m;drawFlow()}else if(x==="pick"){flow.t=fl.dataset.t;flow.to=fl.dataset.to;drawFlow()}else if(x==="back"){flow.t=null;drawFlow()}else if(x==="send")await sendFlow();return}
@@ -1160,6 +1189,9 @@ document.addEventListener("click",async e=>{
  if(x==="bell")return showBell();
  if(x==="logf"){logF=a.dataset.k;return render()}
  if(x==="fairtog"){fairOpen=!fairOpen;return render()}
+ if(x==="settog"){setOpen=!setOpen;return render()}
+ if(x==="setsave")return saveSettings();
+ if(x==="backup")return backupCsv();
  if(x==="fairp"){fairP=a.dataset.k;return render()}
  if(x==="ntclear"){const ids=notes.map(n=>n.id);api.clearNotes(null).catch(()=>toast("Couldn’t clear, try again","bad"));ids.forEach((id,i)=>setTimeout(()=>ntRemove([id],-1,true),Math.min(i,12)*45));return}
  if(x==="upd"){closeOv();return showUpdate()}
