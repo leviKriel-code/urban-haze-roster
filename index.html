@@ -1096,7 +1096,7 @@ function vSettings(){const R=wzRules||defRules();if(!wzRules)wzRulesLoad().then(
  <div class="gt">People needed per day</div><p class="hint" style="margin-top:-4px">Used to flag short-staffed days when you check a new roster.</p>
  <table style="width:100%;font-size:12.5px"><tr><td></td>${["Su","Mo","Tu","We","Th","Fr","Sa"].map(d=>`<td style="text-align:center">${d}</td>`).join("")}</tr>${[["needU",V.u],["needC",V.c]].map(([k,l])=>`<tr><td style="padding-right:6px;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l)}</td>${R[k].map((n,i)=>`<td>${sel(k,i,n)}</td>`).join("")}</tr>`).join("")}</table>
  <label class="lb" style="margin-top:10px">Most days in a row someone should work<select class="fld" id="st_run">${[3,4,5,6,7].map(v=>`<option${v===R.maxRun?" selected":""}>${v}</option>`).join("")}</select></label>
- <div class="gt">Leave</div><label class="lb">Staff can book leave<select class="fld" id="st_leave"><option value="year"${LEAVE_AFTER_YEAR?" selected":""}>After their first year</option><option value="any"${LEAVE_AFTER_YEAR?"":" selected"}>As soon as they’ve built some up</option></select></label><p class="hint" style="margin-top:-4px">Either way, leave builds up from day one (1 day per 17 worked). That’s the law.</p>
+ <div class="gt">Leave</div><label class="lb">Staff can book leave<select class="fld" id="st_leave"><option value="year"${LEAVE_AFTER_YEAR?" selected":""}>After their first year</option><option value="any"${LEAVE_AFTER_YEAR?"":" selected"}>As soon as they’ve built some up</option></select></label><p class="hint" style="margin-top:-4px">Leave is 21 days in a row per year from each person’s start date (18 working days on a 6-day week, less for part-timers). It builds up from day one either way.</p>
  <button class="btn pri" data-a="setsave" style="margin-top:6px">Save settings</button>
  <div class="gt" style="margin-top:16px">Backup</div><button class="btn" data-a="backup">⬇️ Download the whole roster (CSV)</button>
  <p class="hint" style="margin:6px 0 0">Public holidays are worked out automatically every year. New staff: add them above, they sign up by picking their name.</p>`:""}</div>`}
@@ -1120,7 +1120,7 @@ function showJohnNew(){lsSet(JN_KEY,"1");const it=[["📅","New month roster","B
  ["🔔","Phone notifications","Requests, open shifts and a 7pm reminder before each shift. Swipe to clear."],
  ["📋","Cleaner Activity log","Filters for roster, requests and team, sorted by day."],
  ["🔒","Locked down","Staff can only change their own shifts, through requests."],
- ["🌴","Leave tracker","Staff build up leave as they work (the law: 1 day per 17 worked). They request it, you approve. Settings: book after the first year, or any time."],
+ ["🌴","Leave tracker","Worked out from each person’s start date: 21 days a year by law (18 working days for full-timers). They request it, you approve. Settings: book after the first year, or any time."],
  ["🎂","Team birthdays","Shown on the roster, with a buzz in the morning. Day and month only."],
  ["⭐","Managers","Managers can do everything you can."]];
  $("sh").innerHTML=`<h2>WHAT’S NEW, JOHN</h2><p class="hint" style="margin-top:-4px">Quick rundown of what’s been added.</p>`+it.map(([i,t,d])=>`<div style="display:flex;gap:12px;align-items:flex-start;margin:0 0 11px"><div style="flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:17px;background:rgba(200,165,106,.1);border:1px solid var(--gold3)">${i}</div><div><b style="font-size:14.5px">${t}</b><div class="hint" style="margin:1px 0 0;font-size:13px">${d}</div></div></div>`).join("")+`<button class="btn pri" data-fl="close" style="margin-top:4px">Got it</button>`;openOv()}
@@ -1134,17 +1134,19 @@ const leaveOn=ds=>ACTIVE.filter(k=>SM[k]&&SM[k].status==="active"&&onLeave(k,ds)
 async function loadLeave(){if(!me)return;try{const L=await api.leaveSummary();leave={};(L||[]).forEach(x=>leave[x.person_id]=x);if(tab==="me"||tab==="staff")render()}catch(e){}}
 function mockLeave(){const t=TODAY,ppl=(me&&isPriv()?ACTIVE.filter(k=>SM[k]&&SM[k].role!=="admin"&&SM[k].status==="active"):[me.id]);return ppl.map(k=>{
  const all=Object.keys(days).sort().filter(d=>{const g=days[d];return(!g.xu&&g.u.includes(k))||(!g.xc&&g.c.includes(k))});if(!all.length)return{person_id:k,start:null};
- const st=all[0],worked=all.filter(d=>d<t).length,lv=reqs.filter(r=>r.type==="leave"&&r.status==="approved"&&r.from_id===k).flatMap(r=>(r.extra||{}).days||[]),paid=lv.filter(d=>d<t).length;
- const acc=Math.round((worked+paid)/17*100)/100,sd=parse(st),bf=new Date(sd);bf.setFullYear(sd.getFullYear()+1);
- return{person_id:k,start:st,worked,paid_leave:paid,accrued:acc,taken:lv.length,upcoming:lv.filter(d=>d>=t).length,available:Math.round((acc-lv.length)*100)/100,cycle_start:st,cycle_end:iso(new Date(bf.getTime()-864e5)),can_book_from:LEAVE_AFTER_YEAR?iso(bf):st}})}
+ const st=all[0],seen=Math.max(1,(parse(t)-parse(st))/864e5),wk=all.filter(d=>d<t).length,dpw=Math.min(6,Math.max(1,Math.round(wk/seen*7))),py=3*dpw;
+ const sd=parse(st);let yrs=0;while(true){const n=new Date(sd);n.setFullYear(sd.getFullYear()+yrs+1);if(n<=parse(t))yrs++;else break}
+ const cs=new Date(sd);cs.setFullYear(sd.getFullYear()+yrs);const nx=new Date(cs);nx.setFullYear(cs.getFullYear()+1);const acc=py*yrs+py*((parse(t)-cs)/(nx-cs));
+ const lv=reqs.filter(r=>r.type==="leave"&&r.status==="approved"&&r.from_id===k).flatMap(r=>(r.extra||{}).days||[]),bf=new Date(sd);bf.setFullYear(sd.getFullYear()+1);
+ return{person_id:k,start:st,days_per_week:dpw,per_year:py,accrued:Math.round(acc*100)/100,taken:lv.length,upcoming:lv.filter(d=>d>=t).length,available:Math.round((acc-lv.length)*100)/100,cycle_start:iso(cs),cycle_end:iso(new Date(nx-864e5)),full_years:yrs,can_book_from:LEAVE_AFTER_YEAR?iso(bf):st}})}
 const f1=n=>(Math.round(n*10)/10).toFixed(1).replace(/\.0$/,"");
 function leaveCard(){const L=leave[me.id];if(me.role==="admin")return"";
  if(!L)return`<div class="card"><h2>🌴 LEAVE</h2><p class="hint">Loading…</p></div>`;
  if(!L.start)return`<div class="card"><h2>🌴 LEAVE</h2><p class="hint">Your leave starts building up once you have shifts on the roster. Add your first day at work in My details so it’s counted from the right date.</p></div>`;
  const can=TODAY>=L.can_book_from,pend=reqs.filter(r=>r.type==="leave"&&r.status==="pending"&&r.from_id===me.id);
  return`<div class="card"><h2>🌴 LEAVE</h2><div style="display:flex;align-items:baseline;gap:8px;margin:4px 0 2px"><b style="font-size:34px;color:var(--gold2);line-height:1">${f1(L.available)}</b><span class="hint" style="margin:0">days available</span></div>
- <div class="pls" style="margin-top:8px"><div class="pl"><span>Built up so far</span><b>${f1(L.accrued)}</b></div><div class="pl"><span>Taken or booked</span><b>${L.taken}</b></div><div class="pl"><span>Days worked since ${lab(L.start)}</span><b>${L.worked}</b></div></div>
- <p class="hint" style="margin-top:8px">You build up 1 day of leave for every 17 days you work, from your first day. Leave year: ${lab(L.cycle_start)} – ${lab(L.cycle_end)}.</p>
+ <div class="pls" style="margin-top:8px"><div class="pl"><span>Built up since ${lab(L.start)}</span><b>${f1(L.accrued)}</b></div><div class="pl"><span>Taken or booked</span><b>${L.taken}</b></div><div class="pl"><span>Leave per full year</span><b>${L.per_year} days</b></div></div>
+ <p class="hint" style="margin-top:8px">By law you get 21 days in a row off per year from your start date. You work about ${L.days_per_week} day${L.days_per_week===1?"":"s"} a week, so that’s <b>${L.per_year} working days</b>. It builds up a little every day. Leave year: ${lab(L.cycle_start)} – ${lab(L.cycle_end)}.</p>
  ${pend.length?`<div class="rs">Waiting for John: ${pend.map(leaveRange).join(", ")}</div>`:""}
  ${can?`<button class="btn pri" data-a="lvreq">Request leave</button>`:`<div class="rs">You can book leave from <b>${lab(L.can_book_from)}</b>, after your first year. Your days keep building up until then.</div>`}</div>`}
 function showLeaveReq(){const L=leave[me.id]||{};$("sh").innerHTML=`<h2>REQUEST LEAVE</h2><p class="hint">You have <b style="color:var(--gold2)">${f1(L.available||0)} days</b> available. Pick the days you’d normally work.</p>
