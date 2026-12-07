@@ -424,7 +424,7 @@ function render(){if(!me)return;sbxBar();
  const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isOwner()||!newOn()?[]:[["me","Me"]]),...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
  if(!T.some(t=>t[0]===tab))tab="roster";
  $("tabs").innerHTML=T.map(([k,t])=>`<button data-a="tab" data-k="${k}" class="${tab===k?"on":""}">${IC[k]}<span>${t}</span></button>`).join("");
- $("view").innerHTML=tab==="roster"?vRoster():tab==="req"?vReq():tab==="me"?vMe():tab==="staff"?vStaff():vLog();
+ $("view").innerHTML=tab==="roster"?vRoster():tab==="req"?vReq():tab==="me"?vMe():tab==="staff"?(isPriv()?vFair():"")+vStaff():vLog();
  if(animNext){const v=$("view");v.classList.remove("in");void v.offsetWidth;v.classList.add("in");animNext=false}
  const on=document.querySelector("#strip .on"),st=$("strip");if(on&&st)st.scrollLeft=on.offsetLeft-st.clientWidth/2+on.clientWidth/2;
  if(goToday&&tab==="roster"){goToday=false;const t=document.querySelector("tr.today");if(t)setTimeout(()=>t.scrollIntoView({block:"center"}),30)}}
@@ -641,6 +641,41 @@ function vLog(){const A=isPriv(),myName=me.name,mine=t=>new RegExp("\\b"+myName.
  const chips=A?`<div class="lg-f">${[["all","Everything"],["roster","Roster"],["req","Requests"],["team","Team"]].map(([k,l])=>`<button class="${logF===k?"on":""}" data-a="logf" data-k="${k}">${l}</button>`).join("")}</div>
   <select class="fld" data-a="logp" style="margin:0 0 6px"><option value="">Everyone</option>${people.filter(p=>p.status==="active").map(p=>`<option value="${esc(p.id)}"${logP===p.id?" selected":""}>${esc(p.name)}</option>`).join("")}</select>`:"";
  return `<div class="card"><h2>${A?"ACTIVITY":"MY ACTIVITY"}</h2><p class="hint">${A?"Roster changes, answered requests and team changes. Newest first.":"Changes to your shifts and your requests. Newest first."}</p>${chips}${h||'<div class="nt-e"><div>📭</div>Nothing here yet</div>'}</div>`}
+
+
+/* ----- fairness stats (John + managers only) ----- */
+const HOLS={"2026-01-01":"New Year’s Day","2026-03-21":"Human Rights Day","2026-04-03":"Good Friday","2026-04-06":"Family Day","2026-04-27":"Freedom Day","2026-05-01":"Workers’ Day","2026-06-16":"Youth Day","2026-08-10":"Women’s Day (observed)","2026-09-24":"Heritage Day","2026-12-16":"Day of Reconciliation","2026-12-25":"Christmas Day","2026-12-26":"Day of Goodwill",
+ "2027-01-01":"New Year’s Day","2027-03-22":"Human Rights Day (observed)","2027-03-26":"Good Friday","2027-03-29":"Family Day","2027-04-27":"Freedom Day","2027-05-01":"Workers’ Day","2027-06-16":"Youth Day","2027-08-09":"Women’s Day","2027-09-24":"Heritage Day","2027-12-16":"Day of Reconciliation","2027-12-25":"Christmas Day","2027-12-27":"Day of Goodwill (observed)"};
+let fairP="month",fairRules=null,fairOpen=false;
+async function loadFairRules(){if(fairRules!==null)return;fairRules={};try{const r=await api.rpc("get_setting",{p_token:token,p_k:"roster_rules"});fairRules=(r&&r.people)||{};if(tab==="staff")render()}catch(e){}}
+function fairStats(){const n=new Date(),ym=ymk(n.getFullYear(),n.getMonth());let from,to;
+ if(fairP==="month"){from=ym+"-01";to=monthDates(n.getFullYear(),n.getMonth()).slice(-1)[0]}
+ else if(fairP==="3m"){const a=addM({y:n.getFullYear(),m:n.getMonth()},-2);from=ymk(a.y,a.m)+"-01";to=monthDates(n.getFullYear(),n.getMonth()).slice(-1)[0]}
+ else{from=n.getFullYear()+"-01-01";to=n.getFullYear()+"-12-31"}
+ const ds=Object.keys(days).filter(d=>d>=from&&d<=to&&(isPriv()||months[d.slice(0,7)])).sort(),ppl=ACTIVE.filter(k=>SM[k]&&SM[k].status==="active"&&SM[k].role!=="admin");
+ const st={};ppl.forEach(k=>st[k]={shifts:0,we:0,hol:0,cz:0,run:0,_r:0,_last:null});
+ ds.forEach(d=>{const g=days[d],wd=parse(d).getDay();ppl.forEach(k=>{const inU=!g.xu&&g.u.includes(k),inC=!g.xc&&g.c.includes(k),q=st[k];
+  if(inU||inC){q.shifts++;if(wd===0||wd===6)q.we++;if(HOLS[d])q.hol++;if(inC)q.cz++;const prev=q._last&&(parse(d)-parse(q._last))/864e5===1;q._r=prev?q._r+1:1;q.run=Math.max(q.run,q._r);q._last=d}})});
+ return{ppl,st,from,to,n:ds.length}}
+function fairScore(ppl,st,part){const full=ppl.filter(k=>!part(k));if(full.length<2)return{score:100,why:[]};
+ const W={shifts:[2,6],we:[1,9],hol:[1,8],cz:[2,4]},L={shifts:"shifts",we:"weekend shifts",hol:"public holidays",cz:"Cannabi.ZA shifts"};let pen=0;const why=[];
+ Object.keys(W).forEach(k=>{const[tol,w]=W[k],v=full.map(p=>st[p][k]),hi=Math.max(...v),lo=Math.min(...v),d=hi-lo-tol;if(d>0){pen+=d*w;why.push({p:d*w,t:`${nm(full.find(p=>st[p][k]===hi))} has ${hi-lo} more ${L[k]} than ${nm(full.find(p=>st[p][k]===lo))}`})}});
+ const mr=Math.max(...full.map(p=>st[p].run));if(mr>5){pen+=(mr-5)*8;why.push({p:(mr-5)*8,t:`${nm(full.find(p=>st[p].run===mr))} works ${mr} days in a row`})}
+ why.sort((x,y)=>y.p-x.p);return{score:Math.max(0,Math.round(100-pen)),why:why.map(x=>x.t)}}
+function gauge(sc){const r=70,cx=90,cy=86,ang=Math.PI*(1-sc/100),nx=cx+(r-14)*Math.cos(ang),ny=cy-(r-14)*Math.sin(ang);
+ const arc=(f,t,c)=>{const a1=Math.PI*(1-f),a2=Math.PI*(1-t);return`<path d="M${cx+r*Math.cos(a1)} ${cy-r*Math.sin(a1)} A${r} ${r} 0 0 1 ${cx+r*Math.cos(a2)} ${cy-r*Math.sin(a2)}" stroke="${c}" stroke-width="13" fill="none" stroke-linecap="butt"/>`};
+ return`<svg viewBox="0 0 180 100" width="150" height="84" style="flex:none">${arc(0,.6,"#c4513f")}${arc(.6,.85,"#c8a56a")}${arc(.85,1,"#5fae6a")}
+ <line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="#f3eedd" stroke-width="3.5" stroke-linecap="round" style="transition:all .6s"/><circle cx="${cx}" cy="${cy}" r="6" fill="#f3eedd"/></svg>`}
+function vFair(){loadFairRules();const{ppl,st,from,to,n}=fairStats();
+ const part=k=>fairRules&&fairRules[k]&&fairRules[k].target!=null;
+ const M=[["shifts","Shifts"],["we","Wknds"],["hol","Hols"],["cz","CZ"],["run","In a row"]];
+ const lbl={month:"This month",["3m"]:"3 months",year:"This year"};
+ const {score,why}=n?fairScore(ppl,st,part):{score:100,why:[]};
+ const verdict=!n?["No shifts yet","var(--mut)"]:score>=85?["Fair","#7cc487"]:score>=60?["A bit uneven","var(--gold2)"]:["Unfair","#e2786a"];
+ const tbl=`<div class="w" style="margin-top:10px"><table style="font-size:13px;width:100%"><thead><tr><th></th>${M.map(m=>`<th style="text-align:center;letter-spacing:0;font-size:10.5px;padding:8px 4px">${m[1]}</th>`).join("")}</tr></thead><tbody>${ppl.map(p=>`<tr><td>${esc(nm(p))}${part(p)?`<div style="font-size:10px;color:var(--mut)">part-time</div>`:""}</td>${M.map(([k])=>{const full=ppl.filter(q=>!part(q)),vals=full.map(q=>st[q][k]),hi=Math.max(...vals),lo=Math.min(...vals),v=st[p][k],flag=!part(p)&&hi!==lo&&(k==="run"?v>5:(v===hi||v===lo)&&hi-lo>(k==="shifts"||k==="cz"?2:1));return`<td style="text-align:center;${flag?"color:#e2786a;font-weight:700":""}">${v}</td>`}).join("")}</tr>`).join("")}</tbody></table></div>`;
+ return`<div class="card" style="padding:12px 14px"><div style="display:flex;align-items:center;gap:12px">${gauge(n?score:100)}<div style="flex:1;min-width:0"><div class="gt" style="margin:0 0 2px">Fairness · ${lbl[fairP]}</div><div style="font-size:26px;font-weight:800;line-height:1.1;color:${verdict[1]}">${n?score:"–"}<span style="font-size:13px;color:var(--mut);font-weight:400"> / 100</span></div><div style="font-weight:700;color:${verdict[1]};font-size:14px">${verdict[0]}</div>${why.length?`<div class="hint" style="margin:3px 0 0;font-size:12px">${esc(why[0])}</div>`:""}</div></div>
+ <div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap"><div class="lg-f" style="margin:0;flex:1">${["month","3m","year"].map(k=>`<button style="padding:5px 10px;font-size:12px" class="${fairP===k?"on":""}" data-a="fairp" data-k="${k}">${lbl[k]}</button>`).join("")}</div><button class="nt-clr" data-a="fairtog">${fairOpen?"Less ⌃":"More details ⌄"}</button></div>
+ ${fairOpen?`${why.length>1?`<div class="hint" style="margin:10px 0 0">${why.map(esc).join("<br>")}</div>`:""}${tbl}<p class="hint" style="margin:8px 0 0;font-size:11.5px">${lab(from)} – ${lab(to)}, including planned shifts. Red = furthest from even. Part-time staff don’t count towards the score. Only John and managers see this.</p>`:""}</div>`}
 
 /* ----- staff (John) ----- */
 function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a),A=isAdm();
@@ -1067,6 +1102,8 @@ document.addEventListener("click",async e=>{
  if(x==="tab"){tab=a.dataset.k;answering=null;animNext=true;if(tab==="staff")loadAccounts();render();scrollTo(0,0);return}
  if(x==="bell")return showBell();
  if(x==="logf"){logF=a.dataset.k;return render()}
+ if(x==="fairtog"){fairOpen=!fairOpen;return render()}
+ if(x==="fairp"){fairP=a.dataset.k;return render()}
  if(x==="ntclear"){const ids=notes.map(n=>n.id);api.clearNotes(null).catch(()=>toast("Couldn’t clear, try again","bad"));ids.forEach((id,i)=>setTimeout(()=>ntRemove([id],-1,true),Math.min(i,12)*45));return}
  if(x==="upd"){closeOv();return showUpdate()}
  if(x==="ann"){closeOv();return showAnn()}
