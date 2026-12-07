@@ -298,11 +298,11 @@ function mockBackend(seed){
   change_password({p_token,p_old,p_new}){const s=S.sessions.find(x=>x.token===p_token);if(!s)fail("Please sign in again.");const a=S.accounts.find(x=>x.person_id===s.person_id);
    if(a.pw!==hash(p_old||""))fail("Your current password is wrong.");if(String(p_new||"").length<6)fail("Password needs at least 6 characters.");a.pw=hash(p_new);S.sessions=S.sessions.filter(x=>x.person_id!==s.person_id||x.token===p_token);save();return null},
   get_details({p_token,p_person}){const me=detCan(p_token,p_person);const r=(S.details||{})[p_person]||{};return{data:r.data||{},updated_at:r.updated_at||null,updated_by:r.updated_by?pname(r.updated_by):null}},
-  save_details({p_token,p_person,p_data}){const me=detCan(p_token,p_person);S.details=S.details||{};const d={};DET_KEYS.forEach(k=>{const v=String((p_data||{})[k]||"").trim();if(v)d[k]=v.slice(0,300)});S.details[p_person]={data:d,updated_at:nowI(),updated_by:me};log(me,me===p_person?pname(me)+" updated their payroll details":pname(me)+" updated "+pname(p_person)+"’s payroll details");changed("log");return null},
+  save_details({p_token,p_person,p_data}){const me=detCan(p_token,p_person);S.details=S.details||{};const d={};DET_KEYS.forEach(k=>{const v=String((p_data||{})[k]||"").trim();if(v)d[k]=v.slice(0,300)});S.details[p_person]={data:d,updated_at:nowI(),updated_by:me};return null},
   list_details({p_token}){priv(p_token);return S.people.map(p=>{const d=((S.details||{})[p.id]||{}).data||{};return{person_id:p.id,filled:DET_REQ.filter(k=>d[k]).length,need:DET_REQ.length,updated_at:((S.details||{})[p.id]||{}).updated_at||null}})},
   my_details_status({p_token}){const s=S.sessions.find(x=>x.token===p_token);if(!s)fail("Please sign in again.");const d=((S.details||{})[s.person_id]||{}).data||{};return{filled:DET_REQ.filter(k=>d[k]).length,need:DET_REQ.length}},
   post_announcement({p_token,p_text}){priv(p_token);const me=S.sessions.find(x=>x.token===p_token).person_id,t=String(p_text||"").trim();if(!t)fail("Write something first.");S.ann=S.ann||[];S.ann.push({id:S.seq++,text:t.slice(0,1000),by_id:me,at:nowI(),active:true});
-   S.people.filter(p=>p.status==="active"&&p.id!==me).forEach(p=>S.notes.push({id:S.seq++,at:nowI(),read:false,to_id:p.id,text:"📣 "+pname(me)+": "+t.slice(0,400)}));log(me,pname(me)+" posted an announcement");changed("all");return null},
+   S.people.filter(p=>p.status==="active"&&p.id!==me).forEach(p=>S.notes.push({id:S.seq++,at:nowI(),read:false,to_id:p.id,text:"📣 "+pname(me)+": "+t.slice(0,400)}));changed("all");return null},
   remove_announcement({p_token,p_id}){priv(p_token);const a=(S.ann||[]).find(x=>x.id===p_id);if(a)a.active=false;changed("all");return null},
   read_announcement({p_token,p_id}){const s=S.sessions.find(x=>x.token===p_token);if(!s)fail("Please sign in again.");S.annr=S.annr||[];if(!S.annr.some(r=>r.ann_id===p_id&&r.person_id===s.person_id))S.annr.push({ann_id:p_id,person_id:s.person_id});changed("all");return null},
   get_setting({p_token,p_k}){priv(p_token);return (S.settings||{})[p_k]||null},
@@ -605,8 +605,42 @@ async function withdraw(id){const r=reqs.find(x=>x.id===id);if(!r)return;await g
 
 /* ----- log ----- */
 const logReq=r=>`<div class="row">${reqHead(r)} <span class="st-${r.status==="approved"?"approved":r.status==="pending"?"pending":"declined"}">${ST[r.status]||r.status}</span><br><i>Asked by ${esc(nm(r.by_id))} · ${tm(r.created_at)}${r.decided_at&&r.status!=="void"?` · ${r.status==="withdrawn"?"withdrawn":"by "+esc(nm(r.decided_by))} ${tm(r.decided_at)}`:""}</i>${reqMeta(r)}</div>`;
-function vLog(){const items=[...reqs.map(r=>({t:r.created_at,h:logReq(r)})),...logs.map(l=>({t:l.at,h:`<div class="row">${esc(l.text)}<br><i>${esc(nm(l.by_id))} · ${tm(l.at)}</i></div>`}))].sort((a,b)=>a.t<b.t?1:-1).slice(0,200);
- return `<div class="card"><h2>EVERYTHING THAT CHANGED</h2><p class="hint">Every request, answer and roster change, newest first.</p>${items.length?items.map(x=>x.h).join(""):'<div class="empty">Nothing yet.</div>'}</div>`}
+const LOG_HIDE=/payroll details|posted an announcement|can’t work|can work any day|day off/i;
+const LOG_CSS=`<style>
+.lg-f{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}.lg-f button{background:var(--card2);border:1px solid var(--ln);color:var(--mut);border-radius:20px;padding:7px 13px;font-size:13px;cursor:pointer}
+.lg-f button.on{background:rgba(200,165,106,.16);border-color:var(--gold3);color:var(--gold2);font-weight:600}
+.lg-g{color:var(--mut);font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;margin:16px 2px 8px}
+.lg{display:flex;gap:12px;background:var(--card2);border:1px solid var(--ln);border-radius:14px;padding:12px;margin:0 0 8px}
+.lg-i{flex:none;width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:17px;background:rgba(255,255,255,.04);border:1px solid var(--ln)}
+.lg-b{flex:1;min-width:0}.lg-t{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12px;color:var(--gold2);font-weight:700;letter-spacing:.02em}.lg-t>span{color:var(--mut);font-weight:400;white-space:nowrap}
+.lg-x{font-size:14px;line-height:1.42;margin-top:3px;color:var(--tx)}.lg-x b{color:var(--tx)}.lg-m{font-size:12px;color:var(--mut);margin-top:5px}
+.lg .rq{margin-top:6px}.lg .rq div{font-size:12.5px}
+.lg-p{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:20px;margin-left:6px;vertical-align:1px}
+.lg-p.approved{background:rgba(147,208,154,.15);color:var(--ok)}.lg-p.pending{background:rgba(200,165,106,.16);color:var(--gold2)}.lg-p.declined,.lg-p.void,.lg-p.withdrawn{background:rgba(226,120,106,.14);color:var(--bad)}
+</style>`;
+document.head.insertAdjacentHTML("beforeend",LOG_CSS);
+let logF="all",logP="";
+const RQT={swap:["🔄","Shift handover"],trade:["🔁","Shift trade"],cancel:["🚫","Cancel shift"],move:["↔️","Move shift"],open:["🙋","Open shift"],roster:["📝","Roster change"],publish:["📅","Publish month"],dayoff:["🌴","Day off"]};
+function logKind(t){if(/signed up|to the team|a manager|no longer a manager|Marked as left|Brought back|Renamed|password/i.test(t))return["team",/signed up|to the team/i.test(t)?"👋":/manager/i.test(t)?"⭐":/left/i.test(t)?"🚪":"👤","Team"];
+ if(/^(Published|Hid) /.test(t))return["roster","📅","Roster published"];if(/^Drafted /.test(t))return["roster","✨","Draft made"];if(/took the open/i.test(t))return["roster","🙋","Open shift taken"];
+ return["roster","📝","Roster change"]}
+function vLog(){const A=isPriv(),myName=me.name,mine=t=>new RegExp("\\b"+myName.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\b","i").test(t);
+ const pp=logP&&SM[logP]?SM[logP]:null,hasP=t=>pp&&new RegExp("\\b"+pp.name+"\\b","i").test(t);
+ let items=[];
+ reqs.forEach(r=>{if(r.status==="pending")return;const inv=[r.from_id,r.to_id,r.by_id,r.decided_by];
+  if(!A&&!inv.includes(me.id))return;if(pp&&!inv.includes(pp.id))return;if(A&&logF!=="all"&&logF!=="req")return;
+  const[ic,ti]=RQT[r.type]||["📝","Request"],when=r.decided_at||r.created_at;
+  items.push({t:when,h:`<div class="lg"><div class="lg-i">${ic}</div><div class="lg-b"><div class="lg-t"><div>${ti}<span class="lg-p ${r.status}">${ST[r.status]||r.status}</span></div><span>${new Date(when).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false})}</span></div><div class="lg-x">${reqHead(r)}</div><div class="lg-m">Asked by ${esc(nm(r.by_id))}${r.decided_by&&r.status!=="void"&&r.status!=="withdrawn"?` · answered by ${esc(nm(r.decided_by))}`:""}</div>${reqMeta(r)}</div></div>`})});
+ logs.forEach(l=>{const t=l.text||"";if(LOG_HIDE.test(t))return;const[cat,ic,ti]=logKind(t);
+  if(!A){if(cat==="team"||/^Drafted /.test(t))return;if(!(mine(t)||/^Published /.test(t)))return}
+  if(pp&&!(hasP(t)||l.by_id===pp.id))return;if(A&&logF!=="all"&&logF!==cat)return;
+  items.push({t:l.at,h:`<div class="lg"><div class="lg-i">${ic}</div><div class="lg-b"><div class="lg-t"><div>${ti}</div><span>${new Date(l.at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false})}</span></div><div class="lg-x">${esc(t)}</div><div class="lg-m">by ${esc(nm(l.by_id))}</div></div></div>`})});
+ items.sort((a,b)=>a.t<b.t?1:-1);items=items.slice(0,150);
+ const dk=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()},t0=dk(Date.now()),dayName=k=>k===t0?"Today":k===t0-864e5?"Yesterday":new Date(k).toLocaleDateString([],{weekday:"short",day:"numeric",month:"short"});
+ let h="",last=null;items.forEach(x=>{const k=dk(x.t);if(k!==last){h+=`<div class="lg-g">${dayName(k)}</div>`;last=k}h+=x.h});
+ const chips=A?`<div class="lg-f">${[["all","Everything"],["roster","Roster"],["req","Requests"],["team","Team"]].map(([k,l])=>`<button class="${logF===k?"on":""}" data-a="logf" data-k="${k}">${l}</button>`).join("")}</div>
+  <select class="fld" data-a="logp" style="margin:0 0 6px"><option value="">Everyone</option>${people.filter(p=>p.status==="active").map(p=>`<option value="${esc(p.id)}"${logP===p.id?" selected":""}>${esc(p.name)}</option>`).join("")}</select>`:"";
+ return `<div class="card"><h2>${A?"ACTIVITY":"MY ACTIVITY"}</h2><p class="hint">${A?"Roster changes, answered requests and team changes. Newest first.":"Changes to your shifts and your requests. Newest first."}</p>${chips}${h||'<div class="nt-e"><div>📭</div>Nothing here yet</div>'}</div>`}
 
 /* ----- staff (John) ----- */
 function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a),A=isAdm();
@@ -1032,6 +1066,7 @@ document.addEventListener("click",async e=>{
  if(!me)return;
  if(x==="tab"){tab=a.dataset.k;answering=null;animNext=true;if(tab==="staff")loadAccounts();render();scrollTo(0,0);return}
  if(x==="bell")return showBell();
+ if(x==="logf"){logF=a.dataset.k;return render()}
  if(x==="ntclear"){const ids=notes.map(n=>n.id);api.clearNotes(null).catch(()=>toast("Couldn’t clear, try again","bad"));ids.forEach((id,i)=>setTimeout(()=>ntRemove([id],-1,true),Math.min(i,12)*45));return}
  if(x==="upd"){closeOv();return showUpdate()}
  if(x==="ann"){closeOv();return showAnn()}
@@ -1127,6 +1162,7 @@ start();
 document.addEventListener("click",e=>{const p=e.target.closest("[data-a=practice]");if(p){try{sessionStorage.setItem("uh_practice","1")}catch(x){}DEMO=true;start();return}
  const a=e.target.closest("[data-a=demoreset]");if(a&&DEMO){e.preventDefault();try{localStorage.removeItem("uh_live_demo");localStorage.removeItem("uh_sbx_token")}catch(x){}location.reload()}});
 
+document.addEventListener("change",e=>{if(e.target.dataset&&e.target.dataset.a==="logp"){logP=e.target.value;render()}});
 document.addEventListener("change",e=>{const t=e.target,x=t.dataset&&t.dataset.a;if(!gen||!x||!/^g(set|rule|num|need|target)$/.test(x))return;const r=gen.rules,k=t.dataset.k;
  if($("g_from")){gen.from=$("g_from").value||gen.from;gen.to=$("g_to").value||gen.to}
  if(x==="gset"){r.people[t.dataset.id][k]=t.checked;const st=$("sh").scrollTop;drawGen();$("sh").scrollTop=st}
