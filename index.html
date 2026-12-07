@@ -248,6 +248,7 @@ function supabaseBackend(tok){
   addLog:(by_id,text)=>call("add_log",{p_text:text}),
   addNotes:rows=>rows.length?call("add_notes",{p_rows:rows}):null,
   markRead:()=>call("mark_read"),
+  clearNotes:ids=>call("clear_notes",{p_ids:ids}),
   savePush:sub=>call("save_push",{p_sub:sub}),
   dropPush:ep=>call("drop_push",{p_endpoint:ep}),
   pushTest:()=>call("push_test"),
@@ -326,6 +327,7 @@ function mockBackend(seed){
   async addNotes(rows){rows.forEach(n=>S.notes.push({id:S.seq++,at:nowI(),read:false,...n}));if(rows.length)changed("notes")},
   async savePush(){},async dropPush(){},
   async pushTest(){S.notes.push({id:S.seq++,at:nowI(),read:false,to_id:me.id,text:"Notifications are on ✓ (practice mode doesn’t buzz your phone)"});changed("notes")},
+  async clearNotes(ids){const me_=me&&me.id;S.notes=S.notes.filter(n=>!(n.to_id===me_&&(!ids||ids.includes(n.id))));changed("notes")},
   async markRead(id){S.notes.forEach(n=>{if(n.to_id===id)n.read=true});changed("notes")},
   async upsertPerson(p){const i=S.people.findIndex(x=>x.id===p.id);if(i>=0)S.people[i]={...S.people[i],...p};else S.people.push(p);changed("people")},
   subscribe(cb){subs.push(cb);window.addEventListener("storage",e=>{if(e.key===K){try{S=JSON.parse(e.newValue)}catch(x){}cb("all")}})}
@@ -417,7 +419,7 @@ function sbxBar(){let b=$("sbx");if(!DEMO){if(b)b.remove();return}
  b.innerHTML=`<div><b>SANDBOX</b> · not the real roster · ${when}</div><div class="sbr"><label>View as <select id="sbxwho">${people.filter(p=>p.status==="active").map(p=>`<option value="${esc(p.id)}"${me&&me.id===p.id?" selected":""}>${esc(p.name)}${p.role==="admin"?" (admin)":""}</option>`).join("")}</select></label><a href="#" data-a="demoreset">Fresh copy</a></div>`}
 function render(){if(!me)return;sbxBar();
  const un=notes.filter(n=>!n.read).length;
- $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>${un?`<span class="bdg">${un}</span>`:""}</button><button class="bell" data-a="menu" aria-label="My account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>${myDet&&myDet.filled<myDet.need?`<span class="bdg" style="min-width:10px;height:10px;top:-3px;right:-3px;padding:0" title="Add your details"></span>`:""}</button><div><b>${esc(me.name)}${me.role==="admin"?'<span class="rb">OWNER</span>':me.role==="manager"?'<span class="rb">MANAGER</span>':""}</b></div></div>`;
+ $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell${un?" has":""}" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="M3.26 15.33A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.67C19.41 13.96 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.41 5.96-2.74 7.33"/></svg>${un?`<span class="bdg">${un>9?"9+":un}</span>`:""}</button><button class="bell" data-a="menu" aria-label="My account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>${myDet&&myDet.filled<myDet.need?`<span class="bdg" style="min-width:10px;height:10px;top:-3px;right:-3px;padding:0" title="Add your details"></span>`:""}</button><div><b>${esc(me.name)}${me.role==="admin"?'<span class="rb">OWNER</span>':me.role==="manager"?'<span class="rb">MANAGER</span>':""}</b></div></div>`;
  const n=pending().filter(canDecide).length;
  const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isOwner()||!newOn()?[]:[["me","Me"]]),...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
  if(!T.some(t=>t[0]===tab))tab="roster";
@@ -936,7 +938,64 @@ async function genUse(){const rows=gen.res.rows.map(x=>({ds:x.ds,u:x.u,c:x.c,xu:
  const lbl=`Drafted ${lab(rows[0].ds)} to ${lab(rows[rows.length-1].ds)} with the roster rules`;gen=null;await saveDays(rows,lbl)}
 
 /* ----- bell + account menu ----- */
-function showBell(){$("sh").innerHTML=`<h2>NOTIFICATIONS</h2>`+(notes.length?notes.slice(0,40).map(n=>`<div class="row" style="${n.read?"opacity:.6":""}">${esc(n.text)}<br><i>${tm(n.at)}</i></div>`).join(""):'<div class="empty">Nothing yet.</div>')+`<button class="o" data-fl="close" style="margin-top:10px">Close</button>`;openOv();
+
+/* ----- notifications panel ----- */
+const NT_CSS=`<style>
+.bell{transition:transform .15s,border-color .2s;background:linear-gradient(160deg,#1c1a15,#0f0e0c);border-color:#3a3322}
+.bell:active{transform:scale(.94)}.bell.has{border-color:var(--gold3);color:var(--gold)}.bell.has svg{animation:ring 2.4s ease-in-out 1}
+@keyframes ring{0%,60%,100%{transform:rotate(0)}10%,30%{transform:rotate(14deg)}20%,40%{transform:rotate(-14deg)}50%{transform:rotate(6deg)}}
+.bdg{background:linear-gradient(135deg,#e8826f,#c4513f);box-shadow:0 0 0 2px var(--bg);font-size:10.5px}
+.nt-h{display:flex;align-items:center;justify-content:space-between;margin:0 0 6px}.nt-h h2{margin:0}
+.nt-clr{background:none;border:1px solid var(--gold3);color:var(--gold2);border-radius:20px;padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer}
+.nt-g{color:var(--mut);font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;margin:14px 2px 8px}
+.nt-w{position:relative;margin:0 0 8px;border-radius:14px;overflow:hidden;background:rgba(226,120,106,.18)}
+.nt-w:before{content:"Clear";position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;padding:0 18px;color:#f3c3bb;font-size:12.5px;font-weight:600;letter-spacing:.06em}
+.nt{position:relative;display:flex;gap:12px;align-items:flex-start;background:var(--card2);border:1px solid var(--ln);border-radius:14px;padding:12px 12px 12px 12px;touch-action:pan-y;transition:transform .22s ease,opacity .22s}
+.nt.new{border-color:var(--gold3);background:linear-gradient(135deg,rgba(200,165,106,.13),var(--card2) 60%)}
+.nt-i{flex:none;width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:17px;background:rgba(255,255,255,.04);border:1px solid var(--ln)}
+.nt-b{flex:1;min-width:0}.nt-t{font-size:12px;color:var(--gold2);font-weight:700;letter-spacing:.02em;display:flex;justify-content:space-between;gap:8px}.nt-t span{color:var(--mut);font-weight:400}
+.nt-x{font-size:14px;line-height:1.42;color:var(--tx);margin-top:2px;word-wrap:break-word}
+.nt-d{width:8px;height:8px;border-radius:50%;background:var(--gold);flex:none;margin-top:6px;box-shadow:0 0 8px var(--gold)}
+.nt-e{text-align:center;padding:34px 10px;color:var(--mut)}.nt-e div{font-size:38px;margin-bottom:8px;opacity:.8}
+.nt-tip{text-align:center;color:var(--mut);font-size:11.5px;margin:4px 0 10px}
+.nt.gone{transform:translateX(-110%)!important;opacity:0}.nt-w.col{transition:max-height .25s ease,margin .25s ease;max-height:0!important;margin:0}
+</style>`;
+document.head.insertAdjacentHTML("beforeend",NT_CSS);
+function ntKind(t){if(t.startsWith("📣"))return["📣","Announcement",t.replace(/^📣\s*/,"")];
+ if(/^Reminder: you’re working tomorrow/.test(t))return["⏰","Shift tomorrow",t.replace(/^Reminder:\s*/,"")];
+ if(/^Open shift:/.test(t))return["🙋","Open shift",t.replace(/^Open shift:\s*/,"")];
+ if(/took the open shift/.test(t))return["✅","Open shift taken",t];
+ if(/ said yes:/.test(t))return["✅","Approved",t];
+ if(/ said no:|couldn’t go through/.test(t))return["✖️","Not approved",t];
+ if(/ withdrew:/.test(t))return["↩️","Withdrawn",t];
+ if(/ asked/.test(t))return["🔄","New request",t];
+ if(/roster is out/.test(t))return["📅","Roster published",t];
+ if(/roster (changed|was updated)|changed .*:/.test(t))return["📝","Roster change",t];
+ if(/payroll details/.test(t))return["👤","Details",t];
+ if(/Notifications are on/.test(t))return["🔔","Notifications",t];
+ return["🔔","Update",t]}
+const ago=t=>{const s=(Date.now()-new Date(t))/1000;if(s<60)return"now";if(s<3600)return Math.floor(s/60)+"m";if(s<86400)return Math.floor(s/3600)+"h";if(s<86400*7)return Math.floor(s/86400)+"d";return new Date(t).toLocaleDateString([],{day:"numeric",month:"short"})};
+function showBell(){const list=notes.slice(0,60),t0=new Date();t0.setHours(0,0,0,0);
+ const card=n=>{const[ic,ti,tx0]=ntKind(n.text||""),tx=tx0.charAt(0).toUpperCase()+tx0.slice(1);return`<div class="nt-w" data-nid="${n.id}"><div class="nt${n.read?"":" new"}"><div class="nt-i">${ic}</div><div class="nt-b"><div class="nt-t">${ti}<span>${ago(n.at)}</span></div><div class="nt-x">${esc(tx)}</div></div>${n.read?"":`<div class="nt-d"></div>`}</div></div>`};
+ const today=list.filter(n=>new Date(n.at)>=t0),older=list.filter(n=>new Date(n.at)<t0);
+ $("sh").innerHTML=`<div class="nt-h"><h2>NOTIFICATIONS</h2>${list.length?`<button class="nt-clr" data-a="ntclear">Clear all</button>`:""}</div>`
+  +(list.length?`<div class="nt-tip">Swipe a notification to clear it</div>`+(today.length?`<div class="nt-g">Today</div>`+today.map(card).join(""):"")+(older.length?`<div class="nt-g">Earlier</div>`+older.map(card).join(""):"")
+   :`<div class="nt-e"><div>🔔</div>You’re all caught up</div>`)+`<button class="o" data-fl="close" style="margin-top:10px">Close</button>`;openOv();
+ document.querySelectorAll("#sh .nt-w").forEach(ntSwipe);
+ if(notes.some(n=>!n.read)){api.markRead(me.id).then(()=>{notes.forEach(n=>n.read=true);render()}).catch(()=>{})}}
+function ntSwipe(w){const c=w.querySelector(".nt");let x0=0,y0=0,dx=0,on=false,lock=null;
+ c.addEventListener("touchstart",e=>{const t=e.touches[0];x0=t.clientX;y0=t.clientY;dx=0;on=true;lock=null;c.style.transition="none"},{passive:true});
+ c.addEventListener("touchmove",e=>{if(!on)return;const t=e.touches[0],ddx=t.clientX-x0,ddy=t.clientY-y0;if(lock===null&&(Math.abs(ddx)>8||Math.abs(ddy)>8))lock=Math.abs(ddx)>Math.abs(ddy)?"x":"y";if(lock!=="x")return;dx=ddx;c.style.transform=`translateX(${dx}px)`;c.style.opacity=String(1-Math.min(Math.abs(dx)/320,.6))},{passive:true});
+ const end=()=>{if(!on)return;on=false;c.style.transition="";if(lock==="x"&&Math.abs(dx)>90){ntRemove([+w.dataset.nid],dx>0?1:-1)}else{c.style.transform="";c.style.opacity=""}};
+ c.addEventListener("touchend",end);c.addEventListener("touchcancel",end);
+ // mouse drag for computers
+ c.addEventListener("pointerdown",e=>{if(e.pointerType!=="mouse")return;x0=e.clientX;dx=0;on=true;lock="x";c.style.transition="none";const mv=ev=>{dx=ev.clientX-x0;c.style.transform=`translateX(${dx}px)`},up=()=>{document.removeEventListener("pointermove",mv);document.removeEventListener("pointerup",up);end()};document.addEventListener("pointermove",mv);document.addEventListener("pointerup",up)})}
+function ntRemove(ids,dir,noApi){ids.forEach(id=>{const w=document.querySelector(`#sh .nt-w[data-nid="${id}"]`);if(!w)return;const c=w.querySelector(".nt");c.style.transform=`translateX(${(dir||-1)*110}%)`;c.style.opacity="0";w.style.maxHeight=w.offsetHeight+"px";setTimeout(()=>w.classList.add("col"),200)});
+ notes=notes.filter(n=>!ids.includes(n.id));render();
+ setTimeout(()=>{if(!notes.length&&$("sh").querySelector(".nt-h"))showBell()},480);
+ if(!noApi)api.clearNotes(ids).catch(()=>toast("Couldn’t clear, try again","bad"))}
+
+function showBellOld(){$("sh").innerHTML=`<h2>NOTIFICATIONS</h2>`+(notes.length?notes.slice(0,40).map(n=>`<div class="row" style="${n.read?"opacity:.6":""}">${esc(n.text)}<br><i>${tm(n.at)}</i></div>`).join(""):'<div class="empty">Nothing yet.</div>')+`<button class="o" data-fl="close" style="margin-top:10px">Close</button>`;openOv();
  if(notes.some(n=>!n.read)){api.markRead(me.id).then(()=>{notes.forEach(n=>n.read=true);render()}).catch(()=>{})}}
 function showMenu(){const dn=myDet?myDet.need-myDet.filled:0;$("sh").innerHTML=`<h2>${esc(me.name).toUpperCase()}</h2><p class="hint" style="margin-top:-6px">${me.role==="admin"?"Owner":me.role==="manager"?"Manager":"Staff"}</p>`+
  `<button class="o" data-a="det" data-id="${esc(me.id)}" style="text-align:left;display:flex;align-items:center;gap:10px"><span style="flex:1"><b>My details</b><br><span class="hint" style="margin:0">Bank, tax number, address, ID, emergency contact</span></span>${myDet?(dn?`<span class="st-declined" style="font-size:12px">${dn} to fill</span>`:`<span class="st-approved" style="font-size:12px">✓ Done</span>`):""}</button>`+
@@ -973,6 +1032,7 @@ document.addEventListener("click",async e=>{
  if(!me)return;
  if(x==="tab"){tab=a.dataset.k;answering=null;animNext=true;if(tab==="staff")loadAccounts();render();scrollTo(0,0);return}
  if(x==="bell")return showBell();
+ if(x==="ntclear"){const ids=notes.map(n=>n.id);api.clearNotes(null).catch(()=>toast("Couldn’t clear, try again","bad"));ids.forEach((id,i)=>setTimeout(()=>ntRemove([id],-1,true),Math.min(i,12)*45));return}
  if(x==="upd"){closeOv();return showUpdate()}
  if(x==="ann"){closeOv();return showAnn()}
  if(x==="annpost")return postAnn();
