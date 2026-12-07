@@ -422,9 +422,9 @@ function render(){if(!me)return;sbxBar();
  $("who").innerHTML=`<div style="display:flex;align-items:center;gap:8px"><button class="bell${un?" has":""}" data-a="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="M3.26 15.33A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.67C19.41 13.96 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.41 5.96-2.74 7.33"/></svg>${un?`<span class="bdg">${un>9?"9+":un}</span>`:""}</button><button class="bell" data-a="menu" aria-label="My account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>${myDet&&myDet.filled<myDet.need?`<span class="bdg" style="min-width:10px;height:10px;top:-3px;right:-3px;padding:0" title="Add your details"></span>`:""}</button><div><b>${esc(me.name)}${me.role==="admin"?'<span class="rb">OWNER</span>':me.role==="manager"?'<span class="rb">MANAGER</span>':""}</b></div></div>`;
  const n=pending().filter(canDecide).length;
  const T=[["roster","Roster"],["req","Requests"+(n?`<span class="badge">${n}</span>`:"")],...(isOwner()||!newOn()?[]:[["me","Me"]]),...(isPriv()?[["staff","Staff"]]:[]),["log","Log"]];
- if(!T.some(t=>t[0]===tab))tab="roster";
+ if(!T.some(t=>t[0]===tab)&&!(tab==="new"&&wz&&isPriv()))tab="roster";
  $("tabs").innerHTML=T.map(([k,t])=>`<button data-a="tab" data-k="${k}" class="${tab===k?"on":""}">${IC[k]}<span>${t}</span></button>`).join("");
- $("view").innerHTML=tab==="roster"?vRoster():tab==="req"?vReq():tab==="me"?vMe():tab==="staff"?(isPriv()?vFair():"")+vStaff():vLog();
+ $("view").innerHTML=tab==="new"?vWiz():tab==="roster"?vRoster():tab==="req"?vReq():tab==="me"?vMe():tab==="staff"?(isPriv()?vFair():"")+vStaff():vLog();
  if(animNext){const v=$("view");v.classList.remove("in");void v.offsetWidth;v.classList.add("in");animNext=false}
  const on=document.querySelector("#strip .on"),st=$("strip");if(on&&st)st.scrollLeft=on.offsetLeft-st.clientWidth/2+on.clientWidth/2;
  if(goToday&&tab==="roster"){goToday=false;const t=document.querySelector("tr.today");if(t)setTimeout(()=>t.scrollIntoView({block:"center"}),30)}}
@@ -467,10 +467,10 @@ function vRoster(){
  const i=l.indexOf(ym),prevOff=!isPriv()&&i<=0,nextOff=!isPriv()&&(i<0||i>=l.length-1);
  const am=isPriv()?allMonths():l.slice();if(!am.includes(ym)&&isPriv()){am.push(ym);am.sort()}
  const chips=am.map(s=>{const o=fromYm(s);return `<button data-a="gm" data-ym="${s}" class="${s===ym?"on":""}${months[s]?"":" dr"}">${M[o.m]}<small>${months[s]?o.y:"draft"}</small></button>`}).join("");
- let h=payCard()+nextCard()+annCards()+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
+ let h=payCard()+nextCard()+annCards()+(isPriv()?`<button class="btn pri" data-a="wiz" style="margin:0 0 12px;font-size:16px;padding:15px">＋ New month roster</button>`:"")+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
  const mw=pending().filter(r=>!isShiftReq(r)).length;if(isMgr()&&mw)h+=`<div class="card" data-a="tab" data-k="req" style="cursor:pointer"><b>${mw} roster change${mw===1?"":"s"}</b> from you waiting for John ›</div>`;
- h+=`<div class="tb"><button class="btn sm" data-a="today">Today</button><button class="btn sm" data-a="print">Print</button>`+(isPriv()?`<button class="btn sm${editMode?" pri":""}" style="${editMode?"width:auto":""}" data-a="edit">${editMode?"✓ Done editing":"✎ Edit month"}</button><button class="btn sm" data-a="newm">＋ New month</button><button class="btn sm" data-a="ann">📣 Announce</button>`+(editMode?(isPub?`<button class="btn sm" data-a="unpub">${isMgr()?"Ask John to hide from staff":"Hide from staff"}</button>`:"")+`<button class="btn sm pri" style="width:auto" data-a="gen">✨ Draft with rules</button><button class="btn sm" data-a="fill">Fill empty days from the week before</button><button class="btn sm" data-a="impb">Import CSV</button><button class="btn sm" data-a="tpl">Download as CSV</button>`:""):`<label class="chk"><input type="checkbox" data-a="mine"${mineOnly?" checked":""}> My shifts only</label>`)+`</div>`;
- if(isPriv()&&!isPub)h+=`<div class="card" style="border-color:var(--gold)"><b>Draft month.</b> Staff can’t see ${MN[m]} ${y} yet. Add the shifts, then publish.${isMgr()?" John approves your changes and the publishing.":""}<div style="margin-top:8px"><button class="btn sm pri" style="width:auto" data-a="pub">${isMgr()?"Ask John to publish":"Publish for staff"}</button></div></div>`;
+ h+=`<div class="tb"><button class="btn sm" data-a="today">Today</button><button class="btn sm" data-a="print">Print</button>`+(isPriv()?`<button class="btn sm${editMode?" pri":""}" style="${editMode?"width:auto":""}" data-a="edit">${editMode?"✓ Done editing":"✎ Edit month"}</button><button class="btn sm" data-a="ann">📣 Announce</button>`+(editMode?(isPub?`<button class="btn sm" data-a="unpub">${isMgr()?"Ask John to hide from staff":"Hide from staff"}</button>`:"")+`<button class="btn sm pri" style="width:auto" data-a="gen">✨ Draft with rules</button><button class="btn sm" data-a="fill">Fill empty days from the week before</button><button class="btn sm" data-a="impb">Import CSV</button><button class="btn sm" data-a="tpl">Download as CSV</button>`:""):`<label class="chk"><input type="checkbox" data-a="mine"${mineOnly?" checked":""}> My shifts only</label>`)+`</div>`;
+ if(isPriv()&&!isPub)h+=`<div class="card" style="border-color:var(--gold)"><b>Draft month.</b> Staff can’t see ${MN[m]} ${y} yet. Add the shifts, then publish.${isMgr()?" John approves your changes and the publishing.":""}<div style="margin-top:8px"><button class="btn sm pri" style="width:auto" data-a="wizrev">Review &amp; publish ›</button></div></div>`;
  h+=`<div class="msum"><span class="ml">Shifts this month</span>`+ACTIVE.map(k=>`<span>${esc(P[k].n)} <b>${cnt[k]}</b></span>`).join("")+`</div>`;
  h+=`<p class="hint">${editMode?(isMgr()?"Tap any day to set who works. Your changes go to John to approve.":"Tap any day to set who works. This is the official roster."):isMgr()?"Tap any shift to ask for a change. Swaps of your own shift go to the other person. Anything else goes to John.":isAdm()?"Tap any shift to change it. Your changes apply straight away and everyone’s told.":"Tap one of your shifts to ask someone to take it, or to ask John to cancel or move it."}</p>`;
  if(!isPriv()&&!isPub)return h+`<div class="card"><div class="empty">John hasn’t published ${MN[m]} ${y} yet.</div></div>`;
@@ -993,7 +993,7 @@ async function genGo(){const f=$("g_from").value,t=$("g_to").value;if(!f||!t||t<
  gen.from=f;gen.to=t;const inp=genInput();if(!inp.people.length){toast("Tick at least one person","bad");return}
  try{await api.rpc("save_setting",{p_token:token,p_k:"roster_rules",p_v:gen.rules})}catch(e){}
  $("sh").innerHTML=`<h2>WORKING IT OUT…</h2><p class="hint">Trying thousands of rosters to find the fairest one. Takes a few seconds.</p><div style="text-align:center;font-size:34px;margin:20px 0" class="spin">✨</div>`;
- try{gen.res=await runSolver(inp);gen.inp=inp;drawGenResult()}catch(e){toast("Couldn’t make a draft: "+(e.message||e),"bad");drawGen()}}
+ try{gen.res=await runSolver(inp);gen.inp=inp;if(gen.wiz){wzFromGen();return}drawGenResult()}catch(e){toast("Couldn’t make a draft: "+(e.message||e),"bad");drawGen()}}
 function drawGenResult(){const R=gen.res,inp=gen.inp,cnt={},cz={},we={};inp.people.forEach(p=>{cnt[p.id]=0;cz[p.id]=0;we[p.id]=0});
  R.rows.forEach((x,i)=>{x.u.concat(x.c).forEach(p=>{cnt[p]++;if(inp.wd[i]===0||inp.wd[i]===6)we[p]++});x.c.forEach(p=>cz[p]++)});
  const issues=R.issues.map(t=>t.replace(/^(\w+) /,(m,id)=>(SM[id]?SM[id].name:id)+" ").replace(/(\d{4}-\d{2}-\d{2})/g,d=>lab(d)));
@@ -1005,6 +1005,64 @@ function drawGenResult(){const R=gen.res,inp=gen.inp,cnt={},cz={},we={};inp.peop
 async function genUse(){const rows=gen.res.rows.map(x=>({ds:x.ds,u:x.u,c:x.c,xu:false,xc:false}));const yms=[...new Set(rows.map(r=>r.ds.slice(0,7)))];
  await guard(async()=>{for(const ym of yms)if(!(ym in months))await api.upsertMonth(ym,false)});busy=false;
  const lbl=`Drafted ${lab(rows[0].ds)} to ${lab(rows[rows.length-1].ds)} with the roster rules`;gen=null;await saveDays(rows,lbl)}
+
+
+/* ----- New month roster: step-by-step ----- */
+let wz=null,wzCsv=false,wzRules=null;
+const WZ_CSS=`<style>.wz-st{display:flex;gap:6px;margin:0 0 14px}.wz-st div{flex:1;height:5px;border-radius:4px;background:var(--ln)}.wz-st div.on{background:linear-gradient(90deg,var(--gold3),var(--gold))}
+.wz-o{display:flex;gap:12px;align-items:center;background:var(--card2);border:1px solid var(--ln);border-radius:14px;padding:14px;margin:0 0 10px;cursor:pointer;text-align:left;width:100%;color:var(--tx)}
+.wz-o .i{font-size:24px;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:rgba(200,165,106,.1);border:1px solid var(--gold3);flex:none}.wz-o b{font-size:15px}.wz-o .hint{margin:2px 0 0}
+.wz-ck{display:flex;gap:10px;align-items:flex-start;background:var(--card2);border:1px solid var(--ln);border-radius:12px;padding:12px;margin:0 0 8px;font-size:14px;cursor:pointer}.wz-ck input{width:20px;height:20px;margin:1px 0 0;accent-color:#c8a56a;flex:none}
+.wz-w{background:rgba(226,120,106,.1);border:1px solid rgba(226,120,106,.4);border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.5;margin:0 0 10px}.wz-ok{background:rgba(124,196,135,.1);border:1px solid rgba(124,196,135,.35);border-radius:12px;padding:10px 12px;font-size:13px;margin:0 0 10px}</style>`;
+async function wzRulesLoad(){if(wzRules)return wzRules;let r=null;try{r=await api.rpc("get_setting",{p_token:token,p_k:"roster_rules"})}catch(e){}wzRules=fullRules(r);return wzRules}
+function wzStart(ym){const l=allMonths(),n0=new Date();let v;if(ym)v=fromYm(ym);else{const last=l.length?fromYm(l[l.length-1]):{y:n0.getFullYear(),m:n0.getMonth()-1};v=addM(last,1);if(ymk(v.y,v.m)<ymk(n0.getFullYear(),n0.getMonth()))v={y:n0.getFullYear(),m:n0.getMonth()}}
+ const md=monthDates(v.y,v.m);wz={step:ym?3:1,y:v.y,m:v.m,from:md[0],to:md[md.length-1],rows:null,src:null,issues:[],errs:[],checks:{},seed:1};
+ if(ym){wz.src="existing";wz.rows=md.map(ds=>{const g=G(ds);return{ds,u:[...g.u],c:[...g.c],xu:!!g.xu,xc:!!g.xc}}).filter(r=>r.u.length||r.c.length||r.xu||r.xc);if(wz.rows.length){wz.from=wz.rows[0].ds;wz.to=wz.rows[wz.rows.length-1].ds}}
+ tab="new";wzRulesLoad().then(()=>{if(tab==="new")render()});render();window.scrollTo(0,0)}
+function wzStats(rows){const ppl=ACTIVE.filter(k=>SM[k]&&SM[k].status==="active"&&SM[k].role!=="admin"),st={};ppl.forEach(k=>st[k]={shifts:0,we:0,hol:0,cz:0,run:0,_r:0,_last:null});
+ rows.forEach(r=>{const wd=parse(r.ds).getDay();ppl.forEach(k=>{const inU=!r.xu&&r.u.includes(k),inC=!r.xc&&r.c.includes(k),q=st[k];if(inU||inC){q.shifts++;if(wd===0||wd===6)q.we++;if(HOLS[r.ds])q.hol++;if(inC)q.cz++;const pv=q._last&&(parse(r.ds)-parse(q._last))/864e5===1;q._r=pv?q._r+1:1;q.run=Math.max(q.run,q._r);q._last=r.ds}})});return{ppl,st}}
+function wzProblems(rows){const R=wzRules||defRules(),out=[],by={};rows.forEach(r=>by[r.ds]=r);
+ for(let d=parse(wz.from);iso(d)<=wz.to;d.setDate(d.getDate()+1)){const ds=iso(d),r=by[ds],wd=d.getDay();
+  if(!r){out.push(`${lab(ds)}: no shifts at all`);continue}
+  if(!r.xu&&r.u.length<R.needU[wd])out.push(`${lab(ds)}: Urban Haze needs ${R.needU[wd]}, has ${r.u.length}`);
+  if(!r.xc&&r.c.length<R.needC[wd])out.push(`${lab(ds)}: Cannabi.ZA needs ${R.needC[wd]}, has ${r.c.length}`);
+  r.u.filter(k=>r.c.includes(k)).forEach(k=>out.push(`${lab(ds)}: ${nm(k)} is at both shops`))}
+ const{ppl,st}=wzStats(rows);ppl.forEach(k=>{if(st[k].run>R.maxRun)out.push(`${nm(k)} works ${st[k].run} days in a row (max ${R.maxRun})`)});return out}
+function wzFromGen(){closeOv();wz.rows=gen.res.rows.map(x=>({ds:x.ds,u:x.u,c:x.c,xu:false,xc:false}));wz.src="gen";wz.issues=gen.res.issues;wz.from=gen.from;wz.to=gen.to;wz.step=3;wz.checks={};render();window.scrollTo(0,0)}
+function wzFromCsv(text){const p=parseImport(text);wz.errs=p.errs;wz.rows=p.rows.filter(r=>r.ds>=wz.from&&r.ds<=wz.to);const outside=p.rows.length-wz.rows.length;if(outside)wz.errs.push(`${outside} day${outside===1?"":"s"} in the file fall outside ${lab(wz.from)} – ${lab(wz.to)}, skipped`);
+ if(!wz.rows.length){toast("No usable days in that file","bad");render();return}wz.src="csv";wz.step=3;wz.checks={};render();window.scrollTo(0,0)}
+function vWiz(){if(!wz)return"";const T=`${MN[wz.m]} ${wz.y}`,dots=`<div class="wz-st">${[1,2,3,4].map(i=>`<div class="${i<=wz.step?"on":""}"></div>`).join("")}</div>`;
+ const head=(t,sub)=>WZ_CSS+`<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 10px"><button class="btn sm" style="width:auto" data-a="wzback">‹ ${wz.step===1?"Cancel":"Back"}</button><span class="hint" style="margin:0">Step ${wz.step} of 4</span></div>${dots}<h2 style="margin:0 0 4px">${t}</h2><p class="hint">${sub}</p>`;
+ if(wz.step===1){const have=Object.keys(days).filter(d=>d>=wz.from&&d<=wz.to&&filled(days[d])).length,pub=!!months[ymk(wz.y,wz.m)];
+  return head("NEW MONTH ROSTER","Which month, and which days?")+`<div class="mnav" style="margin:6px 0 12px"><button class="btn" data-a="wzm" data-d="-1">‹</button><div class="mt">${T.toUpperCase()}</div><button class="btn" data-a="wzm" data-d="1">›</button></div>
+  <div style="display:flex;gap:8px"><label class="lb">From<input class="fld" type="date" id="wz_from" value="${wz.from}"></label><label class="lb">To<input class="fld" type="date" id="wz_to" value="${wz.to}"></label></div>
+  ${have?`<div class="wz-w">${have} day${have===1?"":"s"} in these dates already ${have===1?"has":"have"} shifts${pub?" and staff can already see this month":""}. Carrying on will replace them.</div>`:""}
+  <button class="btn pri" data-a="wznext">Next ›</button></div>`}
+ if(wz.step===2)return head("HOW DO YOU WANT TO MAKE IT?",`${lab(wz.from)} – ${lab(wz.to)}`)+`
+  <button class="wz-o" data-a="wzgen"><span class="i">✨</span><span><b>Make it for me</b><div class="hint">Uses the roster rules (who works where, days, shift counts). You can tweak the rules first. Fairest option.</div></span></button>
+  <button class="wz-o" data-a="wzcsv"><span class="i">📄</span><span><b>Upload a CSV file</b><div class="hint">Columns: Date, Urban Haze, Cannabi.ZA. Names joined with + (e.g. Levi + Pieter).</div></span></button>
+  <button class="wz-o" data-a="wzhand"><span class="i">✍️</span><span><b>Fill it in by hand</b><div class="hint">Opens the month in edit mode. Come back with “Review &amp; publish” when you’re done.</div></span></button></div>`;
+ const rows=wz.rows||[],{ppl,st}=wzStats(rows),part=k=>wzRules&&wzRules.people[k]&&wzRules.people[k].target!=null,{score,why}=fairScore(ppl,st,part);
+ const probs=wzProblems(rows).concat((wz.issues||[]).map(t=>t.replace(/^(\w+) /,(m,id)=>(SM[id]?SM[id].name:id)+" ").replace(/(\d{4}-\d{2}-\d{2})/g,d=>lab(d))));
+ const uniq=[...new Set(probs)],verdict=score>=85?["Fair","#7cc487"]:score>=60?["A bit uneven","var(--gold2)"]:["Unfair","#e2786a"];
+ const M=[["shifts","Shifts"],["we","Wknds"],["hol","Hols"],["cz","CZ"],["run","In a row"]];
+ const tbl=`<div class="w"><table style="font-size:13px;width:100%"><thead><tr><th></th>${M.map(m=>`<th style="text-align:center;letter-spacing:0;font-size:10.5px;padding:8px 4px">${m[1]}</th>`).join("")}<th style="text-align:right;letter-spacing:0;font-size:10.5px;padding:8px 4px">Pay</th></tr></thead><tbody>${ppl.map(p=>`<tr><td>${esc(nm(p))}${part(p)?`<div style="font-size:10px;color:var(--mut)">part-time</div>`:""}</td>${M.map(([k])=>`<td style="text-align:center">${st[p][k]}</td>`).join("")}<td style="text-align:right;font-size:12px">${money(st[p].shifts*DAY_RATE)}</td></tr>`).join("")}</tbody></table></div>`;
+ const fairBox=`<div style="display:flex;align-items:center;gap:12px;background:var(--card2);border:1px solid var(--ln);border-radius:14px;padding:10px 12px;margin:0 0 10px">${gauge(score)}<div><div class="gt" style="margin:0">Fairness</div><div style="font-size:24px;font-weight:800;color:${verdict[1]}">${score}<span style="font-size:12px;color:var(--mut);font-weight:400"> / 100</span></div><div style="font-weight:700;color:${verdict[1]}">${verdict[0]}</div>${why.length?`<div class="hint" style="margin:2px 0 0;font-size:12px">${esc(why[0])}</div>`:""}</div></div>`;
+ if(wz.step===3)return head("CHECK THE ROSTER",`${T}: ${lab(wz.from)} – ${lab(wz.to)} · ${wz.src==="gen"?"made with the rules":wz.src==="csv"?"from your CSV":"as it is now"}`)+fairBox
+  +(uniq.length?`<div class="wz-w"><b>Check these:</b><br>${uniq.slice(0,10).map(esc).join("<br>")}${uniq.length>10?`<br>…and ${uniq.length-10} more`:""}</div>`:`<div class="wz-ok">✓ Every day is covered and every rule fits.</div>`)
+  +(wz.errs&&wz.errs.length?`<div class="wz-w"><b>Skipped from the file:</b><br>${wz.errs.slice(0,6).map(esc).join("<br>")}</div>`:"")
+  +tbl+`<div class="w" style="margin-top:10px"><table style="font-size:13px"><thead><tr><th>Date</th><th>Urban Haze</th><th>Cannabi.ZA</th></tr></thead><tbody>${rows.map(x=>{const wd=parse(x.ds).getDay();return`<tr${wd===0||wd===6?' style="background:rgba(200,165,106,.07)"':""}><td>${WDN[wd]} ${parse(x.ds).getDate()}${HOLS[x.ds]?" 🎉":""}</td><td>${x.xu?"Closed":x.u.map(k=>esc(nm(k))).join(", ")||"—"}</td><td>${x.xc?"Closed":x.c.map(k=>esc(nm(k))).join(", ")||"—"}</td></tr>`}).join("")}</tbody></table></div>
+  <button class="btn pri" data-a="wznext" style="margin-top:12px">Looks good, next ›</button>
+  <div style="display:flex;gap:8px;margin-top:8px">${wz.src==="gen"?`<button class="btn" style="flex:1" data-a="wzagain">↻ Try another</button>`:""}<button class="btn" style="flex:1" data-a="wzedit">✎ Change days</button></div></div>`;
+ const C=[["dates",`The dates are right: ${lab(wz.from)} – ${lab(wz.to)}`],["people","I’ve checked everyone’s shifts and days off"],["probs",uniq.length?`I’ve seen the ${uniq.length} thing${uniq.length===1?"":"s"} flagged and I’m OK with ${uniq.length===1?"it":"them"}`:"Every day is covered"],["tell","Everyone gets a notification that the roster is out"]];
+ const all=C.every(([k])=>wz.checks[k]);
+ return head("DOUBLE-CHECK","Last look before staff see it.")+fairBox+C.map(([k,t])=>`<label class="wz-ck"><input type="checkbox" data-a="wzck" data-k="${k}"${wz.checks[k]?" checked":""}><span>${esc(t)}</span></label>`).join("")
+  +`<button class="btn pri" data-a="wzpub" style="margin-top:6px"${all?"":" disabled"}>📣 Publish to staff</button><button class="btn" data-a="wzdraft" style="margin-top:8px">Save as draft, don’t publish yet</button></div>`}
+async function wzSave(publish){const ym=ymk(wz.y,wz.m),rows=wz.rows,lbl=`${MN[wz.m]} ${wz.y} roster ${wz.src==="gen"?"made with the rules":wz.src==="csv"?"imported from CSV":"reviewed"} (${lab(wz.from)} – ${lab(wz.to)})`;
+ await guard(async()=>{if(!(ym in months)||publish)await api.upsertMonth(ym,!!publish||!!months[ym]);
+  if(wz.src!=="existing")await writeDays(rows,lbl);
+  if(publish){await api.addLog(me.id,`Published ${MN[wz.m]} ${wz.y} for staff`);await notify(ACTIVE,`The ${MN[wz.m]} ${wz.y} roster is out. Check your shifts.`)}
+  await loadAll();const v={y:wz.y,m:wz.m};wz=null;tab="roster";view=v;editMode=false;render();window.scrollTo(0,0);toast(publish?"Published ✓ Everyone’s been told":"Saved as a draft ✓ Staff can’t see it yet")})}
 
 /* ----- bell + account menu ----- */
 
@@ -1116,6 +1174,20 @@ document.addEventListener("click",async e=>{
  if(x==="genagain"){gen.seed++;return genGo2()}
  if(x==="genback"){drawGen();return}
  if(x==="genuse")return genUse();
+ if(x==="wiz")return wzStart();
+ if(x==="wizrev")return wzStart(ymk(view.y,view.m));
+ if(x==="wzback"){if(wz.step===1||wz.src==="existing"&&wz.step===3){wz=null;tab="roster";render();return}wz.step=wz.step===3&&wz.src!=="existing"?2:wz.step-1;render();window.scrollTo(0,0);return}
+ if(x==="wzm"){const v=addM({y:wz.y,m:wz.m},+a.dataset.d);const md=monthDates(v.y,v.m);Object.assign(wz,{y:v.y,m:v.m,from:md[0],to:md[md.length-1]});render();return}
+ if(x==="wznext"){if(wz.step===1){const f=$("wz_from").value,t=$("wz_to").value;if(!f||!t||t<f){toast("Check the dates","bad");return}if(f<TODAY){toast("Pick dates from today onwards","bad");return}wz.from=f;wz.to=t}
+  if(wz.step===3)wz.checks={};wz.step++;render();window.scrollTo(0,0);return}
+ if(x==="wzgen"){await wzRulesLoad();view={y:wz.y,m:wz.m};gen={rules:JSON.parse(JSON.stringify(wzRules)),from:wz.from,to:wz.to,seed:wz.seed,wiz:true};drawGen();return}
+ if(x==="wzagain"){wz.seed++;gen=gen||{rules:JSON.parse(JSON.stringify(wzRules)),from:wz.from,to:wz.to,wiz:true};gen.seed=wz.seed;gen.wiz=true;toast("Making another one…");try{const inp=genInput();gen.res=await runSolver(inp);gen.inp=inp;wzFromGen()}catch(e){toast("Couldn’t make one","bad")}return}
+ if(x==="wzcsv"){wzCsv=true;$("impf").value="";$("impf").click();return}
+ if(x==="wzhand"){const ym=ymk(wz.y,wz.m);await guard(async()=>{if(!(ym in months))await api.upsertMonth(ym,false)});const v={y:wz.y,m:wz.m};wz=null;tab="roster";view=v;editMode=true;await loadAll();render();toast("Fill in the days, then tap Review & publish");return}
+ if(x==="wzedit"){const ym=ymk(wz.y,wz.m);await guard(async()=>{if(!(ym in months))await api.upsertMonth(ym,false);if(wz.src!=="existing")await writeDays(wz.rows,`${MN[wz.m]} ${wz.y} roster saved as a draft to edit`)});const v={y:wz.y,m:wz.m};wz=null;tab="roster";view=v;editMode=true;await loadAll();render();toast("Saved as a draft. Change what you need, then tap Review & publish");return}
+ if(x==="wzck"){wz.checks[a.dataset.k]=a.checked;const b=document.querySelector("[data-a=wzpub]");if(b)b.disabled=!["dates","people","probs","tell"].every(k=>wz.checks[k]);return}
+ if(x==="wzpub")return wzSave(true);
+ if(x==="wzdraft")return wzSave(false);
  if(x==="det")return showDetails(a.dataset.id);
  if(x==="taxhelp"){const g=$("taxguide");if(g)g.style.display=g.style.display==="none"?"":"none";return}
  if(x==="detsave")return saveDetails();
@@ -1172,7 +1244,7 @@ document.addEventListener("click",async e=>{
   const fut=Object.keys(days).filter(d=>d>=TODAY&&(days[d].u.includes(id)||days[d].c.includes(id))).length;await loadAll();render();toast(on?"Back on the team ✓":fut?`Done. ${nm(id)} still has ${fut} upcoming shift${fut===1?"":"s"}. Reassign them in Edit month.`:"Marked as left")});return}
 });
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.closest&&e.target.closest("#lc")&&e.target.tagName==="INPUT"){const b=$("lc").querySelector(".btn.pri");if(b)b.click()}if(e.key==="Escape")closeOv()});
-$("impf").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;imp=parseImport(await f.text());showImport()});
+$("impf").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;if(wzCsv){wzCsv=false;return wzFromCsv(await f.text())}imp=parseImport(await f.text());showImport()});
 let tx0=null;document.addEventListener("touchstart",e=>{if(tab==="roster"&&!editMode&&e.touches.length===1&&!e.target.closest(".strip,.w,#ov"))tx0=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 document.addEventListener("touchend",e=>{if(!tx0)return;const dx=e.changedTouches[0].clientX-tx0[0],dy=e.changedTouches[0].clientY-tx0[1];tx0=null;if(Math.abs(dx)>70&&Math.abs(dy)<40){const b=document.querySelector(`[data-a=mv][data-d="${dx<0?1:-1}"]`);if(b&&!b.disabled)b.click()}},{passive:true});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshSoon("all")});
