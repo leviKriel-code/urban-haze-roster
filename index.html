@@ -763,7 +763,13 @@ async function showDetails(pid){detFor=pid;closeOv();$("sh").innerHTML=`<h2>${pi
  const d=r.data||{},f=(k,l,t,x,ph)=>{const v=esc(d[k]||""),need=DET_REQ.includes(k)&&!d[k];const lab=`<span>${l}${DET_REQ.includes(k)?"":` <i class="hint" style="font-style:normal">(optional)</i>`}</span>`;
   const inp=t==="area"?`<textarea class="fld" id="dt_${k}" rows="3" placeholder="${esc(x||"")}">${v}</textarea>`:t==="sel"?`<select class="fld" id="dt_${k}"><option value="">Choose…</option>${x.map(o=>`<option${d[k]===o?" selected":""}>${esc(o)}</option>`).join("")}</select>`
    :`<input class="fld" id="dt_${k}" type="${t}" value="${v}"${x?` inputmode="${x}"`:""}${ph?` placeholder="${esc(ph)}"`:""}${t==="tel"?' autocomplete="tel"':""}>`;
-  return`<label class="lb" style="display:block;margin-bottom:12px${need?";border-left:2px solid var(--gold);padding-left:8px":""}">${lab}${inp}</label>`};
+  const help=k==="tax_number"?`<a href="#" data-a="taxhelp" style="display:inline-block;color:var(--gold);font-size:14px;margin:-4px 0 8px;font-weight:600">❓ How do I get my tax number?</a><div id="taxguide" class="rs" style="display:none;margin:0 0 12px;font-size:14px;line-height:1.5">
+ <b>Already registered (or not sure)?</b><br>Dial <a href="tel:*134*7277%23" style="color:var(--gold)"><b>*134*7277#</b></a> (free) → choose <b>What’s my tax number?</b> → type your ID number. Your number shows on the screen.<br>
+ <span class="hint" style="margin:0">Or SMS <b>TRN</b> space <b>your ID number</b> to <b>47277</b>.</span><br><br>
+ <b>Not registered?</b><br>Dial <a href="tel:*134*7277%23" style="color:var(--gold)"><b>*134*7277#</b></a> → choose <b>Register for tax</b> → enter your name, ID, email and address. SARS sends you your tax number.<br>
+ <span class="hint" style="margin:0">Or WhatsApp <b>Hi</b> to SARS on <b>0800 11 7277</b>.</span><br><br>
+ <span class="hint" style="margin:0">Use the cellphone number SARS has for you. Your tax number is 10 digits.</span></div>`:"";
+  return`<label class="lb" style="display:block;margin-bottom:12px${need?";border-left:2px solid var(--gold);padding-left:8px":""}">${lab}${inp}</label>${help}`};
  $("sh").innerHTML=`<h2>${pid===me.id?"MY DETAILS":esc(nm(pid)).toUpperCase()+"’S DETAILS"}</h2><p class="hint">For payroll. Only ${pid===me.id?"you":esc(nm(pid))}, John${(SM[pid]||{}).role==="admin"?"":" and managers"} can see this.${r.updated_at?` Last updated ${tm(r.updated_at)}${r.updated_by?" by "+esc(r.updated_by):""}.`:""}</p>`
   +DET_FORM.map(([h,fs])=>`<div class="gt">${h}</div>`+fs.map(x=>f(...x)).join("")).join("")
   +`<div class="ferr" id="deterr"></div><button class="btn pri" data-a="detsave">Save details</button><button class="o" data-fl="close">Close</button>`;
@@ -946,6 +952,7 @@ document.addEventListener("click",async e=>{
  if(x==="genback"){drawGen();return}
  if(x==="genuse")return genUse();
  if(x==="det")return showDetails(a.dataset.id);
+ if(x==="taxhelp"){const g=$("taxguide");if(g)g.style.display=g.style.display==="none"?"":"none";return}
  if(x==="detsave")return saveDetails();
  if(x==="cpshow"){$("cpbox").style.display="";a.style.display="none";$("cp0").focus();return}
  if(x==="updhide"){lsSet("uh_hide_setup","1");return render()}
