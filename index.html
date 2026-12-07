@@ -758,25 +758,58 @@ const DET_FORM=[["About you",[["legal_name","Full name (as on your ID)","text"],
 let myDet=null,detList=null,detFor=null;
 const idDob=id=>{if(!/^\d{13}$/.test(id))return"";const yy=+id.slice(0,2),cy=new Date().getFullYear()%100,y=(yy>cy?1900:2000)+yy,m=id.slice(2,4),d=id.slice(4,6);return(+m>=1&&+m<=12&&+d>=1&&+d<=31)?`${y}-${m}-${d}`:""};
 const idOk=id=>{if(!/^\d{13}$/.test(id))return false;let s=0;for(let i=0;i<13;i++){let n=+id[12-i];if(i%2){n*=2;if(n>9)n-=9}s+=n}return s%10===0};
+const DX_CSS=`<style>
+.dx-top{position:sticky;top:-18px;margin:-18px -16px 12px;padding:18px 16px 12px;background:var(--card);border-bottom:1px solid var(--ln);box-shadow:0 8px 14px -8px rgba(0,0,0,.6);z-index:2}
+.dx-top h2{margin:0 0 4px}.dx-sub{color:var(--mut);font-size:13px}
+.dx-bar{height:8px;border-radius:8px;background:var(--ln);overflow:hidden;margin:10px 0 6px}.dx-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--gold3),var(--gold),var(--gold2));border-radius:8px;transition:width .35s}
+.dx-cnt{display:flex;justify-content:space-between;font-size:12.5px;color:var(--mut)}.dx-cnt b{color:var(--gold2)}
+.dx-sec{background:var(--card2);border:1px solid var(--ln);border-radius:16px;padding:14px 14px 4px;margin:0 0 12px}
+.dx-sh{display:flex;align-items:center;gap:10px;margin:0 0 12px}.dx-ic{width:34px;height:34px;border-radius:11px;background:rgba(200,165,106,.12);border:1px solid var(--gold3);display:grid;place-items:center;font-size:17px}
+.dx-st{flex:1;font-weight:700;font-size:15px;color:var(--tx)}.dx-sn{font-size:12px;color:var(--mut)}.dx-sn.ok{color:var(--ok)}
+.dx-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dx-f{margin:0 0 12px}.dx-l{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--gold2);margin:0 0 5px}
+.dx-t{font-size:11px;letter-spacing:.04em;color:var(--mut)}.dx-t.req{color:var(--gold)}.dx-t.ok{color:var(--ok)}
+.dx-f .fld{margin:0;background:var(--bg);border-color:var(--ln);border-radius:12px;padding:12px 13px}
+.dx-f .fld:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(200,165,106,.15);outline:0}
+.dx-f.miss .fld{border-color:rgba(200,165,106,.45)}
+.dx-help{display:inline-flex;align-items:center;gap:6px;margin:-2px 0 12px;padding:7px 12px;border-radius:20px;border:1px solid var(--gold3);background:rgba(200,165,106,.08);color:var(--gold2);font-size:13px;font-weight:600;text-decoration:none}
+.dx-g{background:var(--bg);border:1px solid var(--ln);border-radius:12px;padding:12px 13px;margin:0 0 12px;font-size:13.5px;line-height:1.55;color:var(--tx)}
+.dx-g h4{margin:0 0 4px;font-size:13.5px;color:var(--gold2)}.dx-g p{margin:0 0 10px}.dx-g .m{color:var(--mut);font-size:12.5px}.dx-g a{color:var(--gold);font-weight:700}
+.dx-foot{position:sticky;bottom:calc(-16px - env(safe-area-inset-bottom,0px));margin:4px -16px calc(-16px - env(safe-area-inset-bottom,0px));padding:12px 16px calc(14px + env(safe-area-inset-bottom,0px));background:linear-gradient(rgba(18,18,17,0),var(--card) 30%)}
+.dx-foot .btn{margin:0}
+</style>`;
+const DX_ICON={"About you":"👤","Bank (where your pay goes)":"🏦","Tax":"🧾","Emergency contact":"🚑","Work":"💼"};
+const DX_PAIR=[["dob","phone"],["branch_code","account_type"],["emergency_rel","emergency_phone"]];
 async function showDetails(pid){detFor=pid;closeOv();$("sh").innerHTML=`<h2>${pid===me.id?"MY DETAILS":esc(nm(pid)).toUpperCase()+"’S DETAILS"}</h2><div class="hint">Loading…</div>`;openOv();
  let r;try{r=await api.rpc("get_details",{p_token:token,p_person:pid})}catch(e){$("sh").innerHTML=`<h2>DETAILS</h2><p class="hint">${esc(e.message)}</p><button class="o" data-fl="close">Close</button>`;return}
- const d=r.data||{},f=(k,l,t,x,ph)=>{const v=esc(d[k]||""),need=DET_REQ.includes(k)&&!d[k];const lab=`<span>${l}${DET_REQ.includes(k)?"":` <i class="hint" style="font-style:normal">(optional)</i>`}</span>`;
-  const inp=t==="area"?`<textarea class="fld" id="dt_${k}" rows="3" placeholder="${esc(x||"")}">${v}</textarea>`:t==="sel"?`<select class="fld" id="dt_${k}"><option value="">Choose…</option>${x.map(o=>`<option${d[k]===o?" selected":""}>${esc(o)}</option>`).join("")}</select>`
+ const d=r.data||{};
+ const f=(k,l,t,x,ph)=>{const v=esc(d[k]||""),req=DET_REQ.includes(k);
+  const inp=t==="area"?`<textarea class="fld" id="dt_${k}" rows="2" placeholder="${esc(x||"")}">${v}</textarea>`:t==="sel"?`<select class="fld" id="dt_${k}"><option value="">Choose…</option>${x.map(o=>`<option${d[k]===o?" selected":""}>${esc(o)}</option>`).join("")}</select>`
    :`<input class="fld" id="dt_${k}" type="${t}" value="${v}"${x?` inputmode="${x}"`:""}${ph?` placeholder="${esc(ph)}"`:""}${t==="tel"?' autocomplete="tel"':""}>`;
-  const help=k==="tax_number"?`<a href="#" data-a="taxhelp" style="display:inline-block;color:var(--gold);font-size:14px;margin:-4px 0 8px;font-weight:600">❓ How do I get my tax number?</a><div id="taxguide" class="rs" style="display:none;margin:0 0 12px;font-size:14px;line-height:1.5">
- <b>Already registered (or not sure)?</b><br>Dial <a href="tel:*134*7277%23" style="color:var(--gold)"><b>*134*7277#</b></a> (free) → choose <b>What’s my tax number?</b> → type your ID number. Your number shows on the screen.<br>
- <span class="hint" style="margin:0">Or SMS <b>TRN</b> space <b>your ID number</b> to <b>47277</b>.</span><br><br>
- <b>Not registered?</b><br>Dial <a href="tel:*134*7277%23" style="color:var(--gold)"><b>*134*7277#</b></a> → choose <b>Register for tax</b> → enter your name, ID, email and address. SARS sends you your tax number.<br>
- <span class="hint" style="margin:0">Or WhatsApp <b>Hi</b> to SARS on <b>0800 11 7277</b>.</span><br><br>
- <span class="hint" style="margin:0">Use the cellphone number SARS has for you. Your tax number is 10 digits.</span></div>`:"";
-  return`<label class="lb" style="display:block;margin-bottom:12px${need?";border-left:2px solid var(--gold);padding-left:8px":""}">${lab}${inp}</label>${help}`};
- $("sh").innerHTML=`<h2>${pid===me.id?"MY DETAILS":esc(nm(pid)).toUpperCase()+"’S DETAILS"}</h2><p class="hint">For payroll. Only ${pid===me.id?"you":esc(nm(pid))}, John${(SM[pid]||{}).role==="admin"?"":" and managers"} can see this.${r.updated_at?` Last updated ${tm(r.updated_at)}${r.updated_by?" by "+esc(r.updated_by):""}.`:""}</p>`
-  +DET_FORM.map(([h,fs])=>`<div class="gt">${h}</div>`+fs.map(x=>f(...x)).join("")).join("")
-  +`<div class="ferr" id="deterr"></div><button class="btn pri" data-a="detsave">Save details</button><button class="o" data-fl="close">Close</button>`;
+  const help=k==="tax_number"?`<a href="#" class="dx-help" data-a="taxhelp">❓ How do I get my tax number?</a><div id="taxguide" class="dx-g" style="display:none">
+   <h4>Already registered, or not sure?</h4><p>Dial <a href="tel:*134*7277%23">*134*7277#</a> (free) → <b>What’s my tax number?</b> → type your ID number. It shows on your screen.<br><span class="m">Or SMS <b>TRN</b> space <b>your ID number</b> to <b>47277</b>.</span></p>
+   <h4>Not registered?</h4><p>Dial <a href="tel:*134*7277%23">*134*7277#</a> → <b>Register for tax</b> → enter your name, ID, email and address. SARS sends you your number.<br><span class="m">Or WhatsApp <b>Hi</b> to <b>0800 11 7277</b>.</span></p>
+   <span class="m">Use the cellphone number SARS has for you. Tax numbers are 10 digits.</span></div>`:"";
+  return`<div class="dx-f" data-k="${k}" data-req="${req?1:0}"><div class="dx-l"><span>${l}</span><span class="dx-t"></span></div>${inp}</div>${help}`};
+ const sec=([h,fs])=>{let html="";const byK={};fs.forEach(x=>byK[x[0]]=x);const done=new Set();
+  fs.forEach(x=>{const k=x[0];if(done.has(k))return;const pr=DX_PAIR.find(p=>p[0]===k&&byK[p[1]]);if(pr){html+=`<div class="dx-row">${f(...byK[pr[0]])}${f(...byK[pr[1]])}</div>`;done.add(pr[0]);done.add(pr[1])}else{html+=f(...x);done.add(k)}});
+  const title=h.replace(" (where your pay goes)","");
+  return`<div class="dx-sec" data-sec="${esc(h)}"><div class="dx-sh"><div class="dx-ic">${DX_ICON[h]||"•"}</div><div class="dx-st">${title}${h.startsWith("Bank")?`<div class="dx-sn" style="font-weight:400">Where your pay goes</div>`:""}</div><div class="dx-sn" data-cnt></div></div>${html}</div>`};
+ $("sh").innerHTML=DX_CSS+`<div class="dx-top"><h2>${pid===me.id?"MY DETAILS":esc(nm(pid)).toUpperCase()+"’S DETAILS"}</h2><div class="dx-sub">🔒 Only ${pid===me.id?"you":esc(nm(pid))}, John${(SM[pid]||{}).role==="admin"?"":" and managers"} can see this.${r.updated_at?` Updated ${tm(r.updated_at)}${r.updated_by?" by "+esc(r.updated_by):""}.`:""}</div>
+  <div class="dx-bar"><i id="dxbar"></i></div><div class="dx-cnt"><span id="dxcnt"></span><span id="dxleft"></span></div></div>`
+  +DET_FORM.map(sec).join("")
+  +`<div class="dx-foot"><div class="ferr" id="deterr" style="margin:0 0 8px"></div><div style="display:flex;gap:8px"><button class="o" data-fl="close" style="flex:0 0 32%;margin:0">Close</button><button class="btn pri" style="flex:1;margin:0" data-a="detsave">Save details</button></div></div>`;
  const g=k=>$("dt_"+k);
- g("id_number").addEventListener("input",()=>{const v=g("id_number").value.replace(/\s/g,""),dob=idDob(v);if(dob&&!g("dob").value)g("dob").value=dob});
- g("bank").addEventListener("change",()=>{const b=BANKS[g("bank").value],cur=g("branch_code").value.trim();if(b&&(!cur||Object.values(BANKS).includes(cur)))g("branch_code").value=b});
- g("legal_name").addEventListener("change",()=>{if(!g("account_holder").value)g("account_holder").value=g("legal_name").value});}
+ const upd=()=>{let fill=0;document.querySelectorAll("#sh .dx-f").forEach(el=>{const k=el.dataset.k,req=el.dataset.req==="1",v=(g(k).value||"").trim(),t=el.querySelector(".dx-t");
+   if(v){t.className="dx-t ok";t.textContent="✓";el.classList.remove("miss");if(req)fill++}else{t.className="dx-t"+(req?" req":"");t.textContent=req?"Needed":"Optional";el.classList.toggle("miss",req)}});
+  document.querySelectorAll("#sh .dx-sec").forEach(sc=>{const fs=[...sc.querySelectorAll(".dx-f[data-req='1']")],n=fs.filter(el=>(g(el.dataset.k).value||"").trim()).length,c=sc.querySelector("[data-cnt]");
+   if(!fs.length){c.textContent="Optional";c.className="dx-sn"}else if(n===fs.length){c.textContent="✓ Done";c.className="dx-sn ok"}else{c.textContent=`${n} of ${fs.length}`;c.className="dx-sn"}});
+  const N=DET_REQ.length;$("dxbar").style.width=Math.round(fill/N*100)+"%";$("dxcnt").innerHTML=`<b>${fill} of ${N}</b> done`;$("dxleft").textContent=fill===N?"All done ✓ Tap Save":`${N-fill} to go`};
+ $("sh").oninput=$("sh").onchange=e=>{if(e.target.id&&e.target.id.startsWith("dt_")&&$("dxbar"))upd()};
+ g("id_number").addEventListener("input",()=>{const v=g("id_number").value.replace(/\s/g,""),dob=idDob(v);if(dob&&!g("dob").value){g("dob").value=dob;upd()}});
+ g("bank").addEventListener("change",()=>{const b=BANKS[g("bank").value],cur=g("branch_code").value.trim();if(b&&(!cur||Object.values(BANKS).includes(cur))){g("branch_code").value=b;upd()}});
+ g("legal_name").addEventListener("change",()=>{if(!g("account_holder").value){g("account_holder").value=g("legal_name").value;upd()}});
+ upd();}
 async function saveDetails(){const pid=detFor,data={};DET_KEYS.forEach(k=>{const el=$("dt_"+k);if(el)data[k]=el.value.trim()});
  ["id_number","account_number","branch_code","tax_number"].forEach(k=>data[k]=data[k].replace(/[\s-]/g,""));
  const err=[];if(/^\d+$/.test(data.id_number)&&!idOk(data.id_number))err.push("That SA ID number doesn’t look right (13 digits). Check it, or leave it if it’s a passport number.");
