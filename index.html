@@ -390,7 +390,7 @@ async function doSignin(){const em=$("em").value.trim(),pw=$("pw").value;if(!em)
 document.addEventListener("submit",e=>{if(e.target.id==="lform"){e.preventDefault();doSignin()}});
 async function startSession(res){token=res.token;try{localStorage.setItem(TK(),token)}catch(e){}await enter(res.person_id)}
 async function enter(pid){await loadAll(pid);me=SM[pid];if(!me||me.status!=="active"){await signOut();return}
- $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast();pushSync();loadMyDet().then(()=>setTimeout(()=>{if(me&&!DEMO&&payDue()&&$("ov").style.display!=="flex")showPayPop()},600))}
+ $("login").style.display="none";$("app").style.display="";view=defaultView();goToday=true;tab="roster";animNext=true;render();if(isAdm())loadAccounts();expirePast();pushSync();loadMyDet().then(()=>setTimeout(()=>{if(!me||DEMO||$("ov").style.display==="flex")return;if(me.role==="admin"&&lsGet(JN_KEY)!=="1")showJohnNew();else if(payDue())showPayPop()},600))}
 async function signOut(){try{const ep=await pushEndpoint();if(ep&&token)await api.dropPush(ep)}catch(e){}try{if(token)await api.rpc("sign_out",{p_token:token})}catch(e){}token=null;me=null;accounts=null;editMode=false;openPerson=null;try{localStorage.removeItem(TK())}catch(e){}closeOv();authMode="in";showAuth("in")}
 
 /* ===== DATA ===== */
@@ -1091,6 +1091,20 @@ async function saveSettings(){const u=$("st_u").value.trim(),c=$("st_c").value.t
 function backupCsv(){const all=Object.keys(days).sort(),q=v=>`"${String(v).replace(/"/g,'""')}"`;const lines=[["Date","Day",V.u,V.c,"Published"].map(q).join(",")];
  all.forEach(ds=>{const g=days[ds];if(!filled(g))return;lines.push([ds,WDN[parse(ds).getDay()],g.xu?"Closed":g.u.map(nm).join("+"),g.xc?"Closed":g.c.map(nm).join("+"),months[ds.slice(0,7)]?"yes":"no"].map(q).join(","))});
  const b=new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`roster-backup-${TODAY}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);toast("Backup downloaded ✓")}
+
+
+/* ----- one-time "what's new" for John ----- */
+const JN_KEY="uh_john_new_2026_12";
+function showJohnNew(){lsSet(JN_KEY,"1");const it=[["📅","New month roster","Big button on the roster. Upload a CSV or fill it in by hand, check it, then publish."],
+ ["⚖️","Fairness gauge","Staff tab. One score for how even the roster is. Only you and managers see it."],
+ ["⚙️","Settings","Staff tab. Change shop names, pay per shift and how many people each day needs. Download a backup."],
+ ["📣","Announcements","Post news to everyone. Their phones buzz and you see who’s read it."],
+ ["👤","Payroll details","Staff add their bank, ID and tax details. The Staff tab shows who’s done."],
+ ["🔔","Phone notifications","Requests, open shifts and a 7pm reminder before each shift. Swipe to clear."],
+ ["📋","Cleaner Activity log","Filters for roster, requests and team, sorted by day."],
+ ["🔒","Locked down","Staff can only change their own shifts, through requests."],
+ ["⭐","Managers","Managers can do everything you can."]];
+ $("sh").innerHTML=`<h2>WHAT’S NEW, JOHN</h2><p class="hint" style="margin-top:-4px">Quick rundown of what’s been added.</p>`+it.map(([i,t,d])=>`<div style="display:flex;gap:12px;align-items:flex-start;margin:0 0 11px"><div style="flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:17px;background:rgba(200,165,106,.1);border:1px solid var(--gold3)">${i}</div><div><b style="font-size:14.5px">${t}</b><div class="hint" style="margin:1px 0 0;font-size:13px">${d}</div></div></div>`).join("")+`<button class="btn pri" data-fl="close" style="margin-top:4px">Got it</button>`;openOv()}
 
 /* ----- bell + account menu ----- */
 
