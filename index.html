@@ -315,7 +315,7 @@ function mockBackend(seed){
  return{
   _state:S,
   rpc:async(f,a)=>{await sleep(15);if(!R[f])fail("Unknown function "+f);return cl(R[f](a||{}))},
-  async loadAll(meId){await sleep(10);S.ann=S.ann||[];return cl({cfg:{shops:(S.settings||{}).shops||null,pay:(S.settings||{}).pay||null},ann:S.ann.filter(a=>a.active).map(a=>({...a,read_by:(S.annr||[]).filter(r=>r.ann_id===a.id).map(r=>r.person_id)})).sort((a,b)=>a.at<b.at?1:-1),people:S.people.slice().sort((a,b)=>a.sort-b.sort),days:S.days,months:S.months,requests:S.requests.slice().sort((a,b)=>a.created_at<b.created_at?1:-1),log:S.log.slice().sort((a,b)=>b.id-a.id).slice(0,400),notes:S.notes.filter(n=>n.to_id===meId).sort((a,b)=>b.id-a.id).slice(0,60)})},
+  async loadAll(meId){await sleep(10);S.ann=S.ann||[];return cl({bdays:Object.entries(S.details||{}).filter(([k,v])=>v.data&&/^\d{4}-\d\d-\d\d$/.test(v.data.dob||"")&&v.data.bday_private!=="1"&&S.people.some(p=>p.id===k&&p.status==="active")).map(([k,v])=>({person_id:k,md:v.data.dob.slice(5)})),cfg:{shops:(S.settings||{}).shops||null,pay:(S.settings||{}).pay||null},ann:S.ann.filter(a=>a.active).map(a=>({...a,read_by:(S.annr||[]).filter(r=>r.ann_id===a.id).map(r=>r.person_id)})).sort((a,b)=>a.at<b.at?1:-1),people:S.people.slice().sort((a,b)=>a.sort-b.sort),days:S.days,months:S.months,requests:S.requests.slice().sort((a,b)=>a.created_at<b.created_at?1:-1),log:S.log.slice().sort((a,b)=>b.id-a.id).slice(0,400),notes:S.notes.filter(n=>n.to_id===meId).sort((a,b)=>b.id-a.id).slice(0,60)})},
   people:async()=>cl(S.people.slice().sort((a,b)=>a.sort-b.sort)),
   getDay:async ds=>cl(S.days.find(d=>d.day===ds)||null),
   async upsertDays(rows){rows.forEach(r=>{const i=S.days.findIndex(d=>d.day===r.day);const v={...(i>=0?S.days[i]:{u:[],c:[],ou:[],oc:[],xu:false,xc:false}),...cl(r),updated_at:nowI()};if(i>=0)S.days[i]=v;else S.days.push(v)});changed("days")},
@@ -336,7 +336,7 @@ function mockBackend(seed){
 let api=null;
 
 /* ===== STATE ===== */
-let anns=[],me=null,token=null,people=[],P={},SM={},ACTIVE=[],SEL=[],days={},months={},reqs=[],logs=[],notes=[],accounts=null;
+let anns=[],bdays={},me=null,token=null,people=[],P={},SM={},ACTIVE=[],SEL=[],days={},months={},reqs=[],logs=[],notes=[],accounts=null;
 let tab="roster",view=null,mineOnly=false,editMode=false,ed=null,goToday=true,animNext=false,flow=null,imp=null,openPerson=null,authMode="in",resetEmail=null,busy=false;
 const isOwner=()=>!!me&&me.role==="admin";
 /* managers have the same access as John */
@@ -396,7 +396,7 @@ async function signOut(){try{const ep=await pushEndpoint();if(ep&&token)await ap
 /* ===== DATA ===== */
 async function loadAll(pid){const d=await api.loadAll(pid||(me&&me.id));
  people=d.people;buildP();days={};d.days.forEach(r=>{days[r.day]={u:r.u||[],c:r.c||[],ou:r.ou||[],oc:r.oc||[],xu:!!r.xu,xc:!!r.xc}});
- months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes;anns=d.ann||[];applyCfg(d.cfg||{})}
+ months={};d.months.forEach(m=>months[m.ym]=!!m.published);reqs=d.requests;logs=d.log;notes=d.notes;anns=d.ann||[];bdays={};(d.bdays||[]).forEach(b=>{(bdays[b.md]=bdays[b.md]||[]).push(b.person_id)});applyCfg(d.cfg||{})}
 async function loadAccounts(){if(!isPriv())return;try{accounts=await api.rpc("list_accounts",{p_token:token});if(tab==="staff")render()}catch(e){accounts=null}try{detList={};(await api.rpc("list_details",{p_token:token})).forEach(d=>detList[d.person_id]=d);if(tab==="staff")render()}catch(e){detList=null}}
 async function loadMyDet(){try{myDet=await api.rpc("my_details_status",{p_token:token});render()}catch(e){myDet=null}}
 const payDue=()=>me&&me.role!=="admin"&&myDet&&myDet.filled<myDet.need;
@@ -443,6 +443,15 @@ const canTake=r=>me&&!isAdm()&&!working(r.day).has(me.id)&&(months[r.day.slice(0
 const appLink=()=>location.origin+location.pathname;
 const waText=r=>`Hi all 👋 There’s an open shift on ${lab(r.day)} at ${V[r.v]}. First one to take it in the roster app gets it: ${appLink()}`;
 const waBtn=r=>`<a class="btn sm pri" style="width:auto;text-decoration:none;display:inline-block" href="https://wa.me/?text=${encodeURIComponent(waText(r))}" target="_blank" rel="noopener">Send to WhatsApp group</a>`;
+
+/* ----- team birthdays (day + month only) ----- */
+const bdayOn=ds=>{const md=ds.slice(5);let ids=bdays[md]||[];if(md==="02-28"&&!isLeap(+ds.slice(0,4)))ids=ids.concat(bdays["02-29"]||[]);return ids.filter(k=>SM[k]&&SM[k].status==="active")};
+const isLeap=y=>(y%4===0&&y%100!==0)||y%400===0;
+function bdayCard(){const ids=bdayOn(TODAY);if(!ids.length)return"";const mine=ids.includes(me.id),others=ids.filter(k=>k!==me.id);
+ return`<div class="card" style="text-align:center;background:linear-gradient(135deg,rgba(200,165,106,.22),rgba(181,139,176,.12));border-color:var(--gold3);padding:14px"><div style="font-size:30px;line-height:1">🎂🎉</div>`
+ +(mine?`<div style="font-weight:800;font-size:18px;margin-top:6px;color:var(--gold2)">Happy birthday, ${esc(me.name)}!</div><div class="hint" style="margin:2px 0 0">From the whole team 🥳</div>`:"")
+ +(others.length?`<div style="font-weight:700;font-size:16px;margin-top:6px">It’s ${others.map(k=>esc(nm(k))).join(" & ")}’s birthday today!</div><div class="hint" style="margin:2px 0 0">Don’t forget to wish ${others.length>1?"them":"them"} well.</div>`:"")+`</div>`}
+function nextBdays(n){const out=[],t=parse(TODAY);for(let i=1;i<=60&&out.length<n;i++){const d=new Date(t);d.setDate(t.getDate()+i);bdayOn(iso(d)).forEach(k=>out.push({k,ds:iso(d),i}))}return out}
 function nextCard(){
  const op=openShifts();
  if(isAdm()&&op.length)return op.map(r=>{const u=daysUntil(r.day);return`<div class="next" style="${u<=1?"border-color:var(--bad)":""}"><div class="nl">${u<=1?"OPEN SHIFT · STILL NOT TAKEN":"OPEN SHIFT · REMIND THE GROUP"}</div><div class="nd">${lab(r.day)} · ${V[r.v]}</div><div class="ns">${u<=1?"It’s "+(u===0?"today":"tomorrow")+". Make a plan: tap the open shift on the roster to give it to someone.":"Nobody’s taken it yet. Send the group a reminder."}</div><div style="margin-top:10px">${u<=1?"":waBtn(r)}<button class="btn sm" data-a="wd" data-id="${r.id}">Close it</button></div></div>`}).join("")+nextAdmin();
@@ -467,7 +476,7 @@ function vRoster(){
  const i=l.indexOf(ym),prevOff=!isPriv()&&i<=0,nextOff=!isPriv()&&(i<0||i>=l.length-1);
  const am=isPriv()?allMonths():l.slice();if(!am.includes(ym)&&isPriv()){am.push(ym);am.sort()}
  const chips=am.map(s=>{const o=fromYm(s);return `<button data-a="gm" data-ym="${s}" class="${s===ym?"on":""}${months[s]?"":" dr"}">${M[o.m]}<small>${months[s]?o.y:"draft"}</small></button>`}).join("");
- let h=payCard()+nextCard()+annCards()+(isPriv()?`<button class="btn pri" data-a="wiz" style="margin:0 0 12px;font-size:16px;padding:15px">＋ New month roster</button>`:"")+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
+ let h=payCard()+bdayCard()+nextCard()+annCards()+(isPriv()?`<button class="btn pri" data-a="wiz" style="margin:0 0 12px;font-size:16px;padding:15px">＋ New month roster</button>`:"")+`<div class="mnav"><button class="btn" data-a="mv" data-d="-1"${prevOff?" disabled":""} aria-label="Previous month">‹</button><div class="mt">${MN[m].toUpperCase()} ${y}</div><button class="btn" data-a="mv" data-d="1"${nextOff?" disabled":""} aria-label="Next month">›</button></div><div class="strip" id="strip">${chips}</div>`;
  const mw=pending().filter(r=>!isShiftReq(r)).length;if(isMgr()&&mw)h+=`<div class="card" data-a="tab" data-k="req" style="cursor:pointer"><b>${mw} roster change${mw===1?"":"s"}</b> from you waiting for John ›</div>`;
  h+=`<div class="tb"><button class="btn sm" data-a="today">Today</button><button class="btn sm" data-a="print">Print</button>`+(isPriv()?`<button class="btn sm${editMode?" pri":""}" style="${editMode?"width:auto":""}" data-a="edit">${editMode?"✓ Done editing":"✎ Edit month"}</button><button class="btn sm" data-a="ann">📣 Announce</button>`+(editMode?(isPub?`<button class="btn sm" data-a="unpub">${isMgr()?"Ask John to hide from staff":"Hide from staff"}</button>`:"")+`<button class="btn sm" data-a="fill">Fill empty days from the week before</button><button class="btn sm" data-a="impb">Import CSV</button><button class="btn sm" data-a="tpl">Download as CSV</button>`:""):`<label class="chk"><input type="checkbox" data-a="mine"${mineOnly?" checked":""}> My shifts only</label>`)+`</div>`;
  if(isPriv()&&!isPub)h+=`<div class="card" style="border-color:var(--gold)"><b>Draft month.</b> Staff can’t see ${MN[m]} ${y} yet. Add the shifts, then publish.${isMgr()?" John approves your changes and the publishing.":""}<div style="margin-top:8px"><button class="btn sm pri" style="width:auto" data-a="wizrev">Review &amp; publish ›</button></div></div>`;
@@ -479,7 +488,7 @@ function vRoster(){
  dates.forEach((ds,j)=>{const d=parse(ds),dow=d.getDay();
   if(mineOnly&&!isAdm()&&!working(ds).has(me.id))return;
   if(dow===1||j===0)h+=`<tr class="wk"><td colspan="3">Week of ${d.getDate()} ${M[d.getMonth()]}</td></tr>`;
-  h+=`<tr data-date="${ds}" class="${dow%6===0?"we":""}${ds<TODAY?" past":""}${ds===TODAY?" today":""}"><td class="d">${ds<TODAY?"🔒 ":""}${d.getDate()}<span>${D[dow]}</span>${isPH(ds)?'<em class="phm">Holiday</em>':""}</td><td>${cell(ds,"u",pend)}</td><td>${cell(ds,"c",pend)}</td></tr>`});
+  h+=`<tr data-date="${ds}" class="${dow%6===0?"we":""}${ds<TODAY?" past":""}${ds===TODAY?" today":""}"><td class="d">${ds<TODAY?"🔒 ":""}${d.getDate()}<span>${D[dow]}</span>${isPH(ds)?'<em class="phm">Holiday</em>':""}${bdayOn(ds).length?`<em class="phm" title="Birthday" style="background:rgba(181,139,176,.18);color:#e3c4df">🎂 ${bdayOn(ds).map(k=>esc(nm(k))).join(", ")}</em>`:""}</td><td>${cell(ds,"u",pend)}</td><td>${cell(ds,"c",pend)}</td></tr>`});
  return h+"</tbody></table></div>"}
 
 /* ----- request flow (bottom sheet, step 1: what; step 2: reason) ----- */
@@ -823,7 +832,7 @@ function showUpdate(){lsSet("uh_upd",UPDATE.id);
 
 /* ----- payroll details (seen by the person, John and managers; John's only by John) ----- */
 const DET_REQ=["legal_name","id_number","dob","phone","address","bank","account_holder","account_number","branch_code","account_type","emergency_name","emergency_phone"];
-const DET_KEYS=[...DET_REQ,"emergency_rel","tax_number","start_date"];
+const DET_KEYS=[...DET_REQ,"emergency_rel","tax_number","start_date","bday_private"];
 const BANKS={"ABSA":"632005","African Bank":"430000","Capitec":"470010","Discovery Bank":"679000","FNB":"250655","Investec":"580105","Nedbank":"198765","Standard Bank":"051001","TymeBank":"678910","Other":""};
 const DET_FORM=[["About you",[["legal_name","Full name (as on your ID)","text"],["id_number","SA ID number (or passport number)","text","numeric"],["dob","Date of birth","date"],["phone","Cellphone number","tel"],["address","Home address","area","Street, suburb, city, postal code"]]],
  ["Bank (where your pay goes)",[["bank","Bank","sel",Object.keys(BANKS)],["account_holder","Account holder name","text"],["account_number","Account number","text","numeric"],["branch_code","Branch code","text","numeric"],["account_type","Account type","sel",["Savings","Cheque / current","Transmission"]]]],
@@ -865,7 +874,8 @@ async function showDetails(pid){detFor=pid;closeOv();$("sh").innerHTML=`<h2>${pi
    <h4>Already registered, or not sure?</h4><p>Dial <a href="tel:*134*7277%23">*134*7277#</a> (free) → <b>What’s my tax number?</b> → type your ID number. It shows on your screen.<br><span class="m">Or SMS <b>TRN</b> space <b>your ID number</b> to <b>47277</b>.</span></p>
    <h4>Not registered?</h4><p>Dial <a href="tel:*134*7277%23">*134*7277#</a> → <b>Register for tax</b> → enter your name, ID, email and address. SARS sends you your number.<br><span class="m">Or WhatsApp <b>Hi</b> to <b>0800 11 7277</b>.</span></p>
    <span class="m">Use the cellphone number SARS has for you. Tax numbers are 10 digits.</span></div>`:"";
-  return`<div class="dx-f" data-k="${k}" data-req="${req?1:0}"><div class="dx-l"><span>${l}</span><span class="dx-t"></span></div>${inp}</div>${help}`};
+  const bd=k==="dob"?`<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--mut);margin:6px 0 0"><input type="checkbox" id="dt_bday_share" style="accent-color:#c8a56a"${d.bday_private==="1"?"":" checked"}> 🎂 Celebrate my birthday with the team</label>`:"";
+  return`<div class="dx-f" data-k="${k}" data-req="${req?1:0}"><div class="dx-l"><span>${l}</span><span class="dx-t"></span></div>${inp}${bd}</div>${help}`};
  const sec=([h,fs])=>{let html="";const byK={};fs.forEach(x=>byK[x[0]]=x);const done=new Set();
   fs.forEach(x=>{const k=x[0];if(done.has(k))return;const pr=DX_PAIR.find(p=>p[0]===k&&byK[p[1]]);if(pr){html+=`<div class="dx-row">${f(...byK[pr[0]])}${f(...byK[pr[1]])}</div>`;done.add(pr[0]);done.add(pr[1])}else{html+=f(...x);done.add(k)}});
   const title=h.replace(" (where your pay goes)","");
@@ -885,7 +895,7 @@ async function showDetails(pid){detFor=pid;closeOv();$("sh").innerHTML=`<h2>${pi
  g("bank").addEventListener("change",()=>{const b=BANKS[g("bank").value],cur=g("branch_code").value.trim();if(b&&(!cur||Object.values(BANKS).includes(cur))){g("branch_code").value=b;upd()}});
  g("legal_name").addEventListener("change",()=>{if(!g("account_holder").value){g("account_holder").value=g("legal_name").value;upd()}});
  upd();}
-async function saveDetails(){const pid=detFor,data={};DET_KEYS.forEach(k=>{const el=$("dt_"+k);if(el)data[k]=el.value.trim()});
+async function saveDetails(){const pid=detFor,data={};DET_KEYS.forEach(k=>{const el=$("dt_"+k);if(el)data[k]=el.value.trim()});const bs=$("dt_bday_share");data.bday_private=bs&&!bs.checked?"1":"";
  ["id_number","account_number","branch_code","tax_number"].forEach(k=>data[k]=data[k].replace(/[\s-]/g,""));
  const err=[];if(/^\d+$/.test(data.id_number)&&!idOk(data.id_number))err.push("That SA ID number doesn’t look right (13 digits). Check it, or leave it if it’s a passport number.");
  if(data.account_number&&!/^\d{5,16}$/.test(data.account_number))err.push("Account number should be digits only.");
@@ -1141,6 +1151,7 @@ function ntKind(t){if(t.startsWith("📣"))return["📣","Announcement",t.replac
  if(/roster is out/.test(t))return["📅","Roster published",t];
  if(/roster (changed|was updated)|changed .*:/.test(t))return["📝","Roster change",t];
  if(/payroll details/.test(t))return["👤","Details",t];
+ if(t.startsWith("🎂"))return["🎂","Birthday",t.replace(/^🎂\s*/,"")];
  if(/Notifications are on/.test(t))return["🔔","Notifications",t];
  return["🔔","Update",t]}
 const ago=t=>{const s=(Date.now()-new Date(t))/1000;if(s<60)return"now";if(s<3600)return Math.floor(s/60)+"m";if(s<86400)return Math.floor(s/3600)+"h";if(s<86400*7)return Math.floor(s/86400)+"d";return new Date(t).toLocaleDateString([],{day:"numeric",month:"short"})};
