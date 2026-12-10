@@ -3,23 +3,24 @@
 create or replace function _leave_for(p_person text) returns json
 language plpgsql stable security definer set search_path = public as $$
 declare st date; t date := (now() at time zone 'Africa/Johannesburg')::date; taken int; upcoming int; yrs int; cs date; ce date;
-  seen_from date; seen_days int; seen_worked int; dpw int; per_year int; accrued numeric;
+  seen_days int; seen_worked int; dpw int; per_year int; accrued numeric; rate numeric;
   after_year boolean := coalesce((select (v->>'after_year')::boolean from app_settings where k='leave'), true);
+  ft int := coalesce((select (v->>'ft_days')::int from app_settings where k='leave'), 6);
 begin
   select case when (d.data->>'start_date') ~ '^\d{4}-\d\d-\d\d$' then (d.data->>'start_date')::date end into st from person_details d where d.person_id = p_person;
   if st is null then select min(day)::date into st from days where (u ? p_person and not xu) or (c ? p_person and not xc); end if;
   if st is null then return json_build_object('person_id', p_person, 'start', null); end if;
-  -- normal days per week, from the roster the app has (last 12 months, up to today)
-  select greatest(st, min(day)::date) into seen_from from days where day >= (t - 365)::text;
-  seen_days := greatest(1, t - coalesce(seen_from, t));
-  select count(*) into seen_worked from days where day >= coalesce(seen_from,t)::text and day < t::text and ((u ? p_person and not xu) or (c ? p_person and not xc));
-  dpw := least(6, greatest(1, round(seen_worked::numeric / seen_days * 7)::int));
+  -- normal days per week from the whole roster the app has (past and planned), from their start
+  select count(*), count(*) filter (where (u ? p_person and not xu) or (c ? p_person and not xc)) into seen_days, seen_worked
+    from days where day >= greatest(st, t - 365)::text;
+  rate := seen_worked::numeric / greatest(1, seen_days) * 7;
+  dpw := case when rate >= 4.5 then least(6, greatest(1, ft)) else least(6, greatest(1, round(rate)::int)) end;
   per_year := 3 * dpw;
   yrs := greatest(0, (extract(year from age(t, st)))::int);
   cs := (st + make_interval(years => yrs))::date; ce := (cs + interval '1 year' - interval '1 day')::date;
   accrued := per_year * yrs + per_year * ((t - cs)::numeric / ((cs + interval '1 year')::date - cs));
-  select count(*), count(*) filter (where x >= t::text) into taken, upcoming
-    from requests r, jsonb_array_elements_text(coalesce(r.extra->'days','[]')) x where r.type = 'leave' and r.status = 'approved' and r.from_id = p_person;
+  select count(*), count(*) filter (where lv.d >= t::text) into taken, upcoming
+    from requests r, jsonb_array_elements_text(coalesce(r.extra->'days','[]')) lv(d) where r.type = 'leave' and r.status = 'approved' and r.from_id = p_person;
   return json_build_object('person_id', p_person, 'start', st, 'days_per_week', dpw, 'per_year', per_year,
     'accrued', round(accrued, 2), 'taken', taken, 'upcoming', upcoming, 'available', round(accrued - taken, 2),
     'cycle_start', cs, 'cycle_end', ce, 'full_years', yrs,

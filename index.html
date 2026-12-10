@@ -360,10 +360,10 @@ const pending=()=>reqs.filter(r=>r.status==="pending");
 const isShiftReq=r=>["swap","trade","cancel","move","open"].includes(r.type);
 const pendKeys=()=>new Set(pending().filter(r=>isShiftReq(r)&&r.type!=="open").map(r=>r.day+r.v+r.from_id));
 const approverOf=r=>(r.type==="swap"||r.type==="trade")&&!r.needs_john?r.to_id:"admin";
-const canDecide=r=>r.status==="pending"&&me&&(isAdm()||((r.type==="swap"||r.type==="trade")&&!r.needs_john&&r.to_id===me.id));
+const canDecide=r=>r.status==="pending"&&me&&((isAdm()&&!((r.type==="leave"||r.type==="advance")&&r.from_id===me.id))||((r.type==="swap"||r.type==="trade")&&!r.needs_john&&r.to_id===me.id));
 const canWithdraw=r=>r.status==="pending"&&me&&r.by_id===me.id;
 const involves=r=>me&&(isPriv()||r.type==="open"||r.by_id===me.id||r.from_id===me.id||r.to_id===me.id);
-const desc=r=>r.type==="leave"?`${nm(r.from_id)} wants leave: ${leaveRange(r)}`:r.type==="dayoff"?`${nm(r.from_id)} asks for the day off`:r.type==="open"?(r.status==="approved"&&r.to_id?`${nm(r.to_id)} picked up the open ${V[r.v]} shift (was ${nm(r.from_id)}’s)`:`Open shift at ${V[r.v]} (was ${nm(r.from_id)}’s)`):r.type==="trade"?((r.extra||{}).back?`Trade: ${nm(r.to_id)} takes ${nm(r.from_id)}’s ${V[r.v]} shift, ${nm(r.from_id)} takes ${nm(r.to_id)}’s ${V[r.extra.back.v]} shift on ${lab(r.extra.back.day)}`:`Trade: ${nm(r.from_id)} wants ${nm(r.to_id)} to take this ${V[r.v]} shift, for one of ${nm(r.to_id)}’s`):r.type==="roster"?((r.extra||{}).label||"Roster change"):r.type==="publish"?`${(r.extra||{}).on?"Publish":"Hide"} ${MN[fromYm((r.extra||{}).ym||"2026-01").m]} ${fromYm((r.extra||{}).ym||"2026-01").y} ${(r.extra||{}).on?"for":"from"} staff`:r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
+const desc=r=>r.type==="advance"?`${nm(r.from_id)} asked for an advance of ${money(+((r.extra||{}).amount||0))}`:r.type==="leave"?`${nm(r.from_id)} wants leave: ${leaveRange(r)}`:r.type==="dayoff"?`${nm(r.from_id)} asks for the day off`:r.type==="open"?(r.status==="approved"&&r.to_id?`${nm(r.to_id)} picked up the open ${V[r.v]} shift (was ${nm(r.from_id)}’s)`:`Open shift at ${V[r.v]} (was ${nm(r.from_id)}’s)`):r.type==="trade"?((r.extra||{}).back?`Trade: ${nm(r.to_id)} takes ${nm(r.from_id)}’s ${V[r.v]} shift, ${nm(r.from_id)} takes ${nm(r.to_id)}’s ${V[r.extra.back.v]} shift on ${lab(r.extra.back.day)}`:`Trade: ${nm(r.from_id)} wants ${nm(r.to_id)} to take this ${V[r.v]} shift, for one of ${nm(r.to_id)}’s`):r.type==="roster"?((r.extra||{}).label||"Roster change"):r.type==="publish"?`${(r.extra||{}).on?"Publish":"Hide"} ${MN[fromYm((r.extra||{}).ym||"2026-01").m]} ${fromYm((r.extra||{}).ym||"2026-01").y} ${(r.extra||{}).on?"for":"from"} staff`:r.type==="cancel"?`${nm(r.from_id)} off at ${V[r.v]}, no replacement`:r.type==="move"?`${nm(r.from_id)} moves ${V[r.v]} → ${V[r.to_id]}`:`${V[r.v]}: ${nm(r.from_id)} → ${nm(r.to_id)}`;
 const waitOn=r=>r.type==="open"?"Open: anyone off that day can take it":(r.type==="swap"||r.type==="trade")&&!r.needs_john?"Waiting for "+nm(r.to_id):"Waiting for John";
 const ST={pending:"pending",approved:"approved",declined:"declined",withdrawn:"withdrawn",void:"couldn’t apply"};
 
@@ -522,6 +522,7 @@ async function sendFlow(){const {ds,v,who,t,to}=flow,why=($("why").value||"").tr
 async function applyChange(r){
  if(r.type==="publish"){const x=r.extra||{};await api.upsertMonth(x.ym,!!x.on);await api.addLog(me.id,`${x.on?"Published":"Hid"} ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} (asked by ${nm(r.by_id)})`);if(x.on)await notify(ACTIVE,`The ${MN[fromYm(x.ym).m]} ${fromYm(x.ym).y} roster is out. Check your shifts.`);return true}
  if(r.type==="roster"){const x=r.extra||{},rows=(x.rows||[]).filter(q=>q.ds>=TODAY);if(!rows.length)return"those days have passed";await writeDays(rows,`${x.label} (asked by ${nm(r.by_id)})`);return true}
+ if(r.type==="advance"){await api.addLog(me.id,`Approved a ${money(+((r.extra||{}).amount||0))} advance for ${nm(r.from_id)}`);return true}
  if(r.type==="leave"){const ds=((r.extra||{}).days||[]).filter(d=>d>=TODAY),rows=[];for(const d of ds){const f=await api.getDay(d);if(!f)continue;const u=(f.u||[]).filter(k=>k!==r.from_id),c=(f.c||[]).filter(k=>k!==r.from_id);if(u.length!==(f.u||[]).length||c.length!==(f.c||[]).length)rows.push({ds:d,u,c,xu:!!f.xu,xc:!!f.xc})}
   if(rows.length){await writeDays(rows,`${nm(r.from_id)} is on leave ${leaveRange(r)}`);setTimeout(()=>toast(`${nm(r.from_id)} came off the roster on ${rows.length} day${rows.length===1?"":"s"}. Check who covers.`,"bad"),600)}
   await api.addLog(me.id,`Approved leave for ${nm(r.from_id)}: ${leaveRange(r)}`);loadLeave();return true}
@@ -546,8 +547,8 @@ async function applyChange(r){
 function vMe(){const k=me.id,n=new Date(),cur=ymk(n.getFullYear(),n.getMonth()),nx=ymk(addM(fromYm(cur),1).y,addM(fromYm(cur),1).m);
  const card=ym=>{const o=fromYm(ym),st=shiftStats(k,ym);return`<div class="card"><h2>${MN[o.m].toUpperCase()} ${o.y}</h2><div class="pls">`+
   `<div class="pl"><span>Shifts this month</span><b>${st.total}</b></div><div class="pl"><span>Done so far</span><b>${st.done}</b></div><div class="pl"><span>Still to come</span><b>${st.left}</b></div>`+
-  `<div class="pl"><span>Earned so far (${money(DAY_RATE)} a day)</span><b>${money(st.done*DAY_RATE)}</b></div><div class="pl b g"><span>Pay for the month</span><b>${money(st.total*DAY_RATE)}</b></div></div></div>`};
- let h=card(cur)+(months[nx]?card(nx):"")+leaveCard();
+  `<div class="pl"><span>Earned so far (${money(DAY_RATE)} a day)</span><b>${money(st.done*DAY_RATE)}</b></div><div class="pl b g"><span>Pay for the month</span><b>${money(st.total*DAY_RATE)}</b></div>${(()=>{const ad=advOf(k,ym,["approved"]);return ad?`<div class="pl"><span>Advanced</span><b>−${money(ad)}</b></div><div class="pl b g"><span>Still to be paid</span><b>${money(st.total*DAY_RATE-ad)}</b></div>`:""})()}</div></div>`};
+ let h=card(cur)+advCard()+(months[nx]?card(nx):"")+leaveCard();
  h+=`<div class="card"><h2>MY CALENDAR</h2><p class="hint">Adds all your upcoming shifts to your phone’s calendar. Your phone then reminds you at 7pm the night before each shift.</p><button class="btn pri" data-a="ics">Add my shifts to my calendar</button><p class="hint" style="margin-top:8px">Do this again after the roster changes or a new month comes out.</p></div>`;
  return h}
 function makeIcs(){const k=me.id,ds=Object.keys(days).filter(d=>d>=TODAY&&months[d.slice(0,7)]&&(days[d].u.includes(k)||days[d].c.includes(k))).sort();
@@ -634,7 +635,7 @@ const LOG_CSS=`<style>
 </style>`;
 document.head.insertAdjacentHTML("beforeend",LOG_CSS);
 let logF="all",logP="";
-const RQT={leave:["🌴","Leave"],swap:["🔄","Shift handover"],trade:["🔁","Shift trade"],cancel:["🚫","Cancel shift"],move:["↔️","Move shift"],open:["🙋","Open shift"],roster:["📝","Roster change"],publish:["📅","Publish month"],dayoff:["🌴","Day off"]};
+const RQT={advance:["💸","Pay advance"],leave:["🌴","Leave"],swap:["🔄","Shift handover"],trade:["🔁","Shift trade"],cancel:["🚫","Cancel shift"],move:["↔️","Move shift"],open:["🙋","Open shift"],roster:["📝","Roster change"],publish:["📅","Publish month"],dayoff:["🌴","Day off"]};
 function logKind(t){if(/signed up|to the team|a manager|no longer a manager|Marked as left|Brought back|Renamed|password/i.test(t))return["team",/signed up|to the team/i.test(t)?"👋":/manager/i.test(t)?"⭐":/left/i.test(t)?"🚪":"👤","Team"];
  if(/^(Published|Hid) /.test(t))return["roster","📅","Roster published"];if(/^Drafted /.test(t))return["roster","✨","Draft made"];if(/took the open/i.test(t))return["roster","🙋","Open shift taken"];
  return["roster","📝","Roster change"]}
@@ -698,7 +699,7 @@ function vFair(){loadFairRules();const{ppl,st,from,to,n}=fairStats();
 /* ----- staff (John) ----- */
 function vStaff(){const acc={};(accounts||[]).forEach(a=>acc[a.person_id]=a),A=isAdm();
  const row=s=>{const a=acc[s.id],op=openPerson===s.id&&A&&(s.role!=="admin"||isOwner()),p=P[s.id];
-  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i>${s.role!=="admin"&&s.status==="active"&&newOn()?(()=>{const n0=new Date(),st=shiftStats(s.id,ymk(n0.getFullYear(),n0.getMonth())),un=(s.unavail||[]);return`<div class="em" style="color:var(--mut);font-size:12px">${st.total} shifts this month · ${money(st.total*DAY_RATE)}</div>`})():""}${A&&s.status==="active"&&s.role!=="admin"&&leave[s.id]&&leave[s.id].start?`<div style="font-size:12px;color:#a9dbb0">🌴 ${f1(leave[s.id].available)} leave days · ${leave[s.id].taken} taken</div>`:""}${A&&detList&&s.status==="active"&&(s.role!=="admin"||isOwner())?(()=>{const q=detList[s.id];return`<div style="font-size:12px" class="${q&&q.filled>=q.need?"st-approved":"st-pending"}">${q&&q.filled>=q.need?"✓ Payroll details done":q&&q.filled?`Payroll details: ${q.filled} of ${q.need}`:"Payroll details not filled in"}</div>`})():""}</div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
+  let h=`<div class="sl" data-a="pp" data-id="${esc(s.id)}"><span class="c" style="background:${s.role==="admin"?"var(--gold)":p.bg};color:${s.role==="admin"?"#140f00":p.fg};pointer-events:none">${esc(s.name)}</span><div style="flex:1;min-width:0"><div class="em">${accounts==null?"…":a?esc(a.email):'<i style="color:var(--mut)">Not signed up yet</i>'}</div><i class="${s.status==="active"?"st-approved":"st-declined"}" style="font-style:normal;font-size:12px">${s.role==="admin"?"Admin":s.status==="left"?"Left":s.role==="manager"?"Manager":"Active"}${a&&a.reset?" · waiting for new password":""}</i>${s.role!=="admin"&&s.status==="active"&&newOn()?(()=>{const n0=new Date(),st=shiftStats(s.id,ymk(n0.getFullYear(),n0.getMonth())),un=(s.unavail||[]);return`<div class="em" style="color:var(--mut);font-size:12px">${st.total} shifts this month · ${money(st.total*DAY_RATE)}</div>`})():""}${A&&s.status==="active"&&advOf(s.id,curYm(),["approved"])?`<div style="font-size:12px;color:var(--gold2)">💸 ${money(advOf(s.id,curYm(),["approved"]))} advanced this month</div>`:""}${A&&s.status==="active"&&s.role!=="admin"&&leave[s.id]&&leave[s.id].start?`<div style="font-size:12px;color:#a9dbb0">🌴 ${f1(leave[s.id].available)} leave days · ${leave[s.id].taken} taken</div>`:""}${A&&detList&&s.status==="active"&&(s.role!=="admin"||isOwner())?(()=>{const q=detList[s.id];return`<div style="font-size:12px" class="${q&&q.filled>=q.need?"st-approved":"st-pending"}">${q&&q.filled>=q.need?"✓ Payroll details done":q&&q.filled?`Payroll details: ${q.filled} of ${q.need}`:"Payroll details not filled in"}</div>`})():""}</div>${A?`<span style="color:var(--gold);font-size:20px">${op?"⌄":"›"}</span>`:""}</div>`;
   if(op)h+=`<div class="pp">${s.id!==me.id?`<button class="btn sm pri" data-a="det" data-id="${esc(s.id)}" style="margin-bottom:10px">Payroll details</button>`:""}<label class="lb">Name<input class="fld" id="rn_${esc(s.id)}" value="${esc(s.name)}"></label><button class="btn sm" data-a="rename" data-id="${esc(s.id)}">Save name</button>`+
    (s.role==="admin"?`<p class="hint">Change your own password under Account at the top.</p>`:
    (a?`<button class="btn sm" data-a="reset" data-id="${esc(s.id)}"${a.reset?" disabled":""}>${a.reset?"Reset sent":"Reset password"}</button><button class="btn sm" data-a="unlink" data-id="${esc(s.id)}">Remove login</button>`:"")+
@@ -1085,8 +1086,8 @@ async function wzSave(publish){const ym=ymk(wz.y,wz.m),rows=wz.rows,lbl=`${MN[wz
 
 
 /* ----- settings John + managers can change without code ----- */
-function applyCfg(c){CFG=c||{};LEAVE_AFTER_YEAR=!CFG.leave||CFG.leave.after_year!==false;const sh=CFG.shops||{};V={u:(sh.u||"").trim()||"Urban Haze",c:(sh.c||"").trim()||"Cannabi.ZA"};const r=+((CFG.pay||{}).rate);DAY_RATE=r>0?r:500}
-let setOpen=false,LEAVE_AFTER_YEAR=true;
+function applyCfg(c){CFG=c||{};LEAVE_AFTER_YEAR=!CFG.leave||CFG.leave.after_year!==false;LEAVE_FT=+((CFG.leave||{}).ft_days)||6;const sh=CFG.shops||{};V={u:(sh.u||"").trim()||"Urban Haze",c:(sh.c||"").trim()||"Cannabi.ZA"};const r=+((CFG.pay||{}).rate);DAY_RATE=r>0?r:500}
+let setOpen=false,LEAVE_AFTER_YEAR=true,LEAVE_FT=6;
 function vSettings(){const R=wzRules||defRules();if(!wzRules)wzRulesLoad().then(()=>{if(tab==="staff")render()});
  const sel=(k,i,n)=>`<select class="fld" style="margin:0;padding:4px 2px;width:100%" data-st="need" data-k="${k}" data-i="${i}">${[0,1,2,3,4].map(v=>`<option${v===n?" selected":""}>${v}</option>`).join("")}</select>`;
  return`<div class="card" style="padding:12px 14px"><div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" data-a="settog"><h2 style="margin:0">⚙️ SETTINGS</h2><span style="color:var(--gold);font-size:13px">${setOpen?"Hide ⌃":"Show ⌄"}</span></div>
@@ -1096,14 +1097,14 @@ function vSettings(){const R=wzRules||defRules();if(!wzRules)wzRulesLoad().then(
  <div class="gt">People needed per day</div><p class="hint" style="margin-top:-4px">Used to flag short-staffed days when you check a new roster.</p>
  <table style="width:100%;font-size:12.5px"><tr><td></td>${["Su","Mo","Tu","We","Th","Fr","Sa"].map(d=>`<td style="text-align:center">${d}</td>`).join("")}</tr>${[["needU",V.u],["needC",V.c]].map(([k,l])=>`<tr><td style="padding-right:6px;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l)}</td>${R[k].map((n,i)=>`<td>${sel(k,i,n)}</td>`).join("")}</tr>`).join("")}</table>
  <label class="lb" style="margin-top:10px">Most days in a row someone should work<select class="fld" id="st_run">${[3,4,5,6,7].map(v=>`<option${v===R.maxRun?" selected":""}>${v}</option>`).join("")}</select></label>
- <div class="gt">Leave</div><label class="lb">Staff can book leave<select class="fld" id="st_leave"><option value="year"${LEAVE_AFTER_YEAR?" selected":""}>After their first year</option><option value="any"${LEAVE_AFTER_YEAR?"":" selected"}>As soon as they’ve built some up</option></select></label><p class="hint" style="margin-top:-4px">Leave is 21 days in a row per year from each person’s start date (18 working days on a 6-day week, less for part-timers). It builds up from day one either way.</p>
+ <div class="gt">Leave</div><label class="lb">Staff can book leave<select class="fld" id="st_leave"><option value="year"${LEAVE_AFTER_YEAR?" selected":""}>After their first year</option><option value="any"${LEAVE_AFTER_YEAR?"":" selected"}>As soon as they’ve built some up</option></select></label><label class="lb">Full-timers work<select class="fld" id="st_ft">${[5,6].map(v=>`<option value="${v}"${LEAVE_FT===v?" selected":""}>${v} days a week → ${3*v} leave days a year</option>`).join("")}</select></label><p class="hint" style="margin-top:-4px">By law it’s 21 days in a row off per year from each person’s start date. Part-timers get less, worked out from their roster. It builds up from day one either way.</p>
  <button class="btn pri" data-a="setsave" style="margin-top:6px">Save settings</button>
  <div class="gt" style="margin-top:16px">Backup</div><button class="btn" data-a="backup">⬇️ Download the whole roster (CSV)</button>
  <p class="hint" style="margin:6px 0 0">Public holidays are worked out automatically every year. New staff: add them above, they sign up by picking their name.</p>`:""}</div>`}
 async function saveSettings(){const u=$("st_u").value.trim(),c=$("st_c").value.trim(),rate=Math.round(+$("st_rate").value);
  if(!u||!c){toast("Give both shops a name","bad");return}if(!(rate>0)){toast("Pay must be more than R0","bad");return}
  const R=JSON.parse(JSON.stringify(wzRules||defRules()));document.querySelectorAll("[data-st=need]").forEach(el=>R[el.dataset.k][+el.dataset.i]=+el.value);R.maxRun=+$("st_run").value;
- await guard(async()=>{await api.rpc("save_setting",{p_token:token,p_k:"shops",p_v:{u,c}});await api.rpc("save_setting",{p_token:token,p_k:"pay",p_v:{rate}});await api.rpc("save_setting",{p_token:token,p_k:"leave",p_v:{after_year:$("st_leave").value==="year"}});await api.rpc("save_setting",{p_token:token,p_k:"roster_rules",p_v:R});
+ await guard(async()=>{await api.rpc("save_setting",{p_token:token,p_k:"shops",p_v:{u,c}});await api.rpc("save_setting",{p_token:token,p_k:"pay",p_v:{rate}});await api.rpc("save_setting",{p_token:token,p_k:"leave",p_v:{after_year:$("st_leave").value==="year",ft_days:+$("st_ft").value}});await api.rpc("save_setting",{p_token:token,p_k:"roster_rules",p_v:R});
   wzRules=fullRules(R);await loadAll();render();toast("Settings saved ✓")})}
 function backupCsv(){const all=Object.keys(days).sort(),q=v=>`"${String(v).replace(/"/g,'""')}"`;const lines=[["Date","Day",V.u,V.c,"Published"].map(q).join(",")];
  all.forEach(ds=>{const g=days[ds];if(!filled(g))return;lines.push([ds,WDN[parse(ds).getDay()],g.xu?"Closed":g.u.map(nm).join("+"),g.xc?"Closed":g.c.map(nm).join("+"),months[ds.slice(0,7)]?"yes":"no"].map(q).join(","))});
@@ -1134,7 +1135,7 @@ const leaveOn=ds=>ACTIVE.filter(k=>SM[k]&&SM[k].status==="active"&&onLeave(k,ds)
 async function loadLeave(){if(!me)return;try{const L=await api.leaveSummary();leave={};(L||[]).forEach(x=>leave[x.person_id]=x);if(tab==="me"||tab==="staff")render()}catch(e){}}
 function mockLeave(){const t=TODAY,ppl=(me&&isPriv()?ACTIVE.filter(k=>SM[k]&&SM[k].role!=="admin"&&SM[k].status==="active"):[me.id]);return ppl.map(k=>{
  const all=Object.keys(days).sort().filter(d=>{const g=days[d];return(!g.xu&&g.u.includes(k))||(!g.xc&&g.c.includes(k))});if(!all.length)return{person_id:k,start:null};
- const st=all[0],seen=Math.max(1,(parse(t)-parse(st))/864e5),wk=all.filter(d=>d<t).length,dpw=Math.min(6,Math.max(1,Math.round(wk/seen*7))),py=3*dpw;
+ const st=all[0],rd=Object.keys(days).filter(d=>d>=st),xr=all.length/Math.max(1,rd.length)*7,dpw=xr>=4.5?LEAVE_FT:Math.min(6,Math.max(1,Math.round(xr))),py=3*dpw;
  const sd=parse(st);let yrs=0;while(true){const n=new Date(sd);n.setFullYear(sd.getFullYear()+yrs+1);if(n<=parse(t))yrs++;else break}
  const cs=new Date(sd);cs.setFullYear(sd.getFullYear()+yrs);const nx=new Date(cs);nx.setFullYear(cs.getFullYear()+1);const acc=py*yrs+py*((parse(t)-cs)/(nx-cs));
  const lv=reqs.filter(r=>r.type==="leave"&&r.status==="approved"&&r.from_id===k).flatMap(r=>(r.extra||{}).days||[]),bf=new Date(sd);bf.setFullYear(sd.getFullYear()+1);
@@ -1166,6 +1167,28 @@ async function sendLeave(){const f=$("lv_f").value,t=$("lv_t").value||f;if(!f){$
  const why=($("lv_r").value||"").trim();
  await guard(async()=>{const r=await api.addRequest({type:"leave",day:ds[0],v:"u",from_id:me.id,to_id:null,by_id:me.id,reason:why,needs_john:true,extra:{days:ds}});
   await notify(["admin"],`${me.name} asked for leave: ${leaveRange(r)}${why?". "+why:""}`);closeOv();await loadAll();render();toast("Sent to John ✓")})}
+
+
+/* ----- pay advances (up to what's been earned so far this month) ----- */
+const curYm=()=>TODAY.slice(0,7);
+const advOf=(k,ym,sts)=>reqs.filter(r=>r.type==="advance"&&r.from_id===k&&(r.extra||{}).ym===ym&&sts.includes(r.status)).reduce((a,r)=>a+(+((r.extra||{}).amount)||0),0);
+function advRoom(k){const st=shiftStats(k,curYm());return{earned:st.done*DAY_RATE,approved:advOf(k,curYm(),["approved"]),pending:advOf(k,curYm(),["pending"]),room:Math.max(0,st.done*DAY_RATE-advOf(k,curYm(),["approved","pending"]))}}
+function advCard(){if(me.role==="admin")return"";const a=advRoom(me.id),mine=reqs.filter(r=>r.type==="advance"&&r.from_id===me.id&&(r.extra||{}).ym===curYm()).sort((x,y)=>x.created_at<y.created_at?1:-1);
+ return`<div class="card"><h2>💸 PAY ADVANCE</h2><div class="pls"><div class="pl"><span>Earned so far this month</span><b>${money(a.earned)}</b></div>${a.approved?`<div class="pl"><span>Already advanced</span><b>−${money(a.approved)}</b></div>`:""}${a.pending?`<div class="pl"><span>Waiting for approval</span><b>${money(a.pending)}</b></div>`:""}<div class="pl b g"><span>You can ask for up to</span><b>${money(a.room)}</b></div></div>
+ ${mine.length?`<div style="margin-top:8px">${mine.map(r=>`<div class="hint" style="margin:2px 0">${money(+r.extra.amount)} · <span class="lg-p ${r.status}">${ST[r.status]||r.status}</span>${r.reply?` · ${esc(r.reply)}`:""}</div>`).join("")}</div>`:""}
+ ${a.room>0?`<button class="btn pri" data-a="advreq" style="margin-top:10px">Request an advance</button>`:`<p class="hint" style="margin-top:8px">${a.earned?"You’ve asked for everything you’ve earned so far this month.":"Once you’ve worked some shifts this month, you can ask for an advance on them."}</p>`}
+ <p class="hint" style="margin-top:8px">It comes off your pay at the end of the month.</p></div>`}
+function showAdv(){const a=advRoom(me.id),q=[.25,.5,.75,1].map(f=>Math.floor(a.room*f/50)*50).filter((v,i,x)=>v>0&&x.indexOf(v)===i);
+ $("sh").innerHTML=`<h2>REQUEST AN ADVANCE</h2><p class="hint">You’ve earned <b>${money(a.earned)}</b> so far this month. You can ask for up to <b style="color:var(--gold2)">${money(a.room)}</b>.</p>
+ <label class="lb">Amount (R)<input class="fld" id="adv_a" type="number" inputmode="numeric" min="1" max="${a.room}" placeholder="e.g. 1000"></label>
+ <div style="display:flex;gap:6px;flex-wrap:wrap;margin:-4px 0 12px">${q.map(v=>`<button class="btn sm" style="width:auto" data-a="advq" data-v="${v}">${money(v)}</button>`).join("")}</div>
+ <textarea class="fld" id="adv_r" rows="2" placeholder="What’s it for? (optional)"></textarea><div class="ferr" id="adv_e"></div>
+ <button class="btn pri" data-a="advsend">Send to John</button><button class="o" data-fl="close">Cancel</button>`;openOv()}
+async function sendAdv(){const a=advRoom(me.id),amt=Math.round(+$("adv_a").value),why=($("adv_r").value||"").trim();
+ if(!(amt>0)){$("adv_e").textContent="Enter an amount.";return}if(amt>a.room){$("adv_e").textContent=`You can ask for up to ${money(a.room)}.`;return}
+ await guard(async()=>{try{const r=await api.addRequest({type:"advance",day:TODAY,v:"u",from_id:me.id,to_id:null,by_id:me.id,reason:why,needs_john:true,extra:{amount:amt,ym:curYm()}});
+  await notify(["admin"],`${me.name} asked for an advance of ${money(amt)}${why?" ("+why+")":""}`);closeOv();await loadAll();render();toast("Sent ✓ You’ll get a buzz when it’s answered")}
+  catch(e){$("adv_e").textContent=errMsg(e)}})}
 
 /* ----- bell + account menu ----- */
 
@@ -1265,6 +1288,9 @@ document.addEventListener("click",async e=>{
  if(x==="bell")return showBell();
  if(x==="logf"){logF=a.dataset.k;return render()}
  if(x==="fairtog"){fairOpen=!fairOpen;return render()}
+ if(x==="advreq")return showAdv();
+ if(x==="advq"){$("adv_a").value=a.dataset.v;return}
+ if(x==="advsend")return sendAdv();
  if(x==="lvreq"){if(!leave[me.id])await loadLeave();return showLeaveReq()}
  if(x==="lvtog"){lvSel[a.dataset.d]=lvSel[a.dataset.d]===false;window._lvDraw&&window._lvDraw();return}
  if(x==="lvsend")return sendLeave();
